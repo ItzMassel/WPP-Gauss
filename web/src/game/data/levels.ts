@@ -47,7 +47,28 @@ export interface LevelDef {
   difficulty: 'Leicht' | 'Mittel' | 'Schwer' | 'Sehr schwer'
   background: number
   events: LevelEvent[]
+  /** Zwischen-Checkpoints, in Sekunden seit Levelbeginn (aufsteigend). */
+  checkpoints: number[]
+  /** Zeitpunkte, zu denen ein Vogel Gauß erreicht (aufsteigend). */
+  birds: number[]
 }
+
+/** Wunschzeitpunkte der Zwischen-Checkpoints in Sekunden — hier verschieben, ergänzen oder entfernen. */
+const CHECKPOINT_TARGETS = [45, 90, 135]
+/** So weit darf ein Checkpoint von seinem Wunschzeitpunkt abweichen, um eine ruhige Stelle zu finden. */
+const CHECKPOINT_SEARCH_RANGE = 12
+/** Abstand zum Abschluss der vorherigen Aktion, damit Gauß an der Flagge sicher wieder läuft. */
+const CHECKPOINT_MARGIN = 0.1
+
+/** Welche Level Vögel haben (0 = Level 1). */
+const BIRD_LEVELS = [0]
+/** Mindestabstand zwischen zwei Vögeln, in Sekunden. */
+const BIRD_SPACING = 14
+/** Ruhe vor dem Vogel (nach Abschluss der vorherigen Aktion) und danach (bis zur nächsten), in Sekunden. */
+const BIRD_CALM_BEFORE = 0.9
+const BIRD_CALM_AFTER = 1.2
+/** Nach einem Neustart an der Flagge soll nicht sofort ein Vogel kommen. */
+const BIRD_CHECKPOINT_PAUSE = 2.5
 
 interface LevelTuning {
   seed: number
@@ -136,6 +157,42 @@ function minNextT0(prev: LevelEvent, nextTiming: Timing, nextWidth: number): num
   return Math.max(timingBound, physicalBound)
 }
 
+/**
+ * Sucht rund um `target` die größte Ruhephase zwischen zwei Hindernissen. Der Checkpoint steht an
+ * deren Anfang, damit nach einem Neustart möglichst viel Reaktionszeit bleibt.
+ */
+function placeCheckpoint(events: LevelEvent[], target: number): number {
+  let best = target
+  let bestFree = -Infinity
+  for (let i = 1; i < events.length; i++) {
+    const start = events[i - 1].t0 + events[i - 1].timing.settleOffset + CHECKPOINT_MARGIN
+    if (Math.abs(start - target) > CHECKPOINT_SEARCH_RANGE) continue
+    const free = events[i].t0 + earliestRequirement(events[i].timing) - start
+    if (free > bestFree) {
+      best = start
+      bestFree = free
+    }
+  }
+  return best
+}
+
+/**
+ * Setzt Vögel nur dorthin, wo sonst nichts los ist: mitten in Lücken, in denen vor und nach dem
+ * Vogel genug Zeit zum Landen und Reagieren bleibt, und mit Abstand zu den Checkpoints.
+ */
+function placeBirds(events: LevelEvent[], checkpoints: number[]): number[] {
+  const birds: number[] = []
+  for (let i = 1; i < events.length; i++) {
+    const from = events[i - 1].t0 + events[i - 1].timing.settleOffset + BIRD_CALM_BEFORE
+    const to = events[i].t0 + earliestRequirement(events[i].timing) - BIRD_CALM_AFTER
+    const t = (from + to) / 2
+    if (to < from || t - (birds.at(-1) ?? 0) < BIRD_SPACING) continue
+    if (checkpoints.some((c) => t > c - 1 && t < c + BIRD_CHECKPOINT_PAUSE)) continue
+    birds.push(t)
+  }
+  return birds
+}
+
 function generateLevel(index: number): LevelDef {
   const tuning = TUNING[index]
   const meta = META[index]
@@ -176,7 +233,9 @@ function generateLevel(index: number): LevelDef {
     candidateT0 = t0 + Math.max(gap, 0.6)
   }
 
-  return {index, name: meta.name, difficulty: meta.difficulty, background: meta.background, events}
+  const checkpoints = CHECKPOINT_TARGETS.map((target) => placeCheckpoint(events, target))
+  const birds = BIRD_LEVELS.includes(index) ? placeBirds(events, checkpoints) : []
+  return {index, name: meta.name, difficulty: meta.difficulty, background: meta.background, events, checkpoints, birds}
 }
 
 export const LEVELS: LevelDef[] = TUNING.map((_, i) => generateLevel(i))

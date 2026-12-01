@@ -2,11 +2,13 @@ import Phaser from 'phaser'
 import {Player} from '../entities/Player'
 import {Portal} from '../entities/Portal'
 import {Obstacle} from '../entities/Obstacle'
+import {Checkpoint} from '../entities/Checkpoint'
+import {Bird} from '../entities/Bird'
 import {GRASS_CROP_RATIO, Terrain} from '../entities/Terrain'
 import colors from '../../theme/colors'
 import {randomQuestion, type MathQuestion} from '../data/questions'
 import {LEVELS, LEVEL_DURATION, type LevelEvent} from '../data/levels'
-import {HECHT_BOOST_DECAY, HECHT_SPEED_BOOST, KNOCKBACK_DISTANCE, MAX_HP, SCROLL_SPEED, SPEED_ACCEL} from '../data/physics'
+import {BIRD_OWN_SPEED, HECHT_BOOST_DECAY, HECHT_SPEED_BOOST, KNOCKBACK_DISTANCE, MAX_HP, SCROLL_SPEED, SPEED_ACCEL} from '../data/physics'
 
 export const GAME_WIDTH = 800
 export const GAME_HEIGHT = 400
@@ -23,6 +25,8 @@ const PLANT_GAP_MIN = 2.5
 const PLANT_GAP_MAX = 5.5
 /** Sekunden, die ein Hindernis vom Spawn am rechten Rand bis zum Spieler braucht. */
 const SPAWN_LEAD = (SPAWN_X - PLAYER_X) / SCROLL_SPEED
+/** Dasselbe für Vögel, die der Welt entgegenfliegen und deshalb schneller sind. */
+const BIRD_LEAD = (SPAWN_X - PLAYER_X) / (SCROLL_SPEED + BIRD_OWN_SPEED)
 
 /** Reihenfolge der Hintergrundbilder (background/N.jpg) im endlos wiederholten Streifen; 3 = ohne Häuser. */
 const BACKGROUND_ORDER = [1, 3, 2, 3]
@@ -46,13 +50,19 @@ export interface LevelBanner {
   index: number
   name: string
   difficulty: string
-  restarted: boolean
+  /** level: neues Level · checkpoint: Flagge erreicht · restart: nach dem Tod. */
+  reason: 'level' | 'checkpoint' | 'restart'
+  /** Anzahl erreichter Zwischen-Checkpoints in diesem Level und deren Gesamtzahl. */
+  checkpoint: number
+  checkpointCount: number
 }
 
 export class GameScene extends Phaser.Scene {
   private player!: Player
   private obstacles: Obstacle[] = []
   private portals: Portal[] = []
+  private birds: Bird[] = []
+  private birdPointer = 0
   private terrain!: Terrain
   private paused = false
   private activePortal: Portal | null = null
@@ -60,6 +70,9 @@ export class GameScene extends Phaser.Scene {
   private levelIndex = 0
   private levelElapsed = 0
   private eventPointer = 0
+  private checkpoints: Checkpoint[] = []
+  /** Anzahl erreichter Checkpoints; 0 = Neustart am Levelanfang. */
+  private reachedCheckpoints = 0
 
   private background!: Phaser.GameObjects.TileSprite
 
@@ -87,6 +100,7 @@ export class GameScene extends Phaser.Scene {
     this.load.image('plant', 'plant.png')
     this.load.image('spike', 'spike.png')
     this.load.image('gauss-npc', 'gauss-npc.png')
+    Bird.preload(this)
     for (let i = 1; i <= 5; i++) this.load.image(`player-${i}`, `player/${i}.png`)
   }
 
@@ -121,6 +135,7 @@ export class GameScene extends Phaser.Scene {
     // Gelände aus generateTerrain() (data/terrain.ts): Blöcke auf dem Basisboden, scrollen mit der Welt.
     this.terrain = new Terrain(this, {groundTopY: GROUND_TOP_Y, viewWidth: GAME_WIDTH, grassStripHeight: GRASS_STRIP_HEIGHT})
     this.terrain.load(this.levelIndex)
+    this.createCheckpoints()
 
     this.player = new Player(
       this,
@@ -153,7 +168,7 @@ export class GameScene extends Phaser.Scene {
     this.game.events.on(EVT_ANSWER, this.onAnswer, this)
     this.events.once('shutdown', () => this.game.events.off(EVT_ANSWER, this.onAnswer, this))
 
-    this.announceLevel(false)
+    this.announceLevel('level')
     this.game.events.emit(EVT_HP, this.hp)
   }
 
@@ -208,10 +223,39 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  private announceLevel(restarted: boolean): void {
+  private announceLevel(reason: LevelBanner['reason']): void {
     const level = LEVELS[this.levelIndex]
-    const banner: LevelBanner = {index: this.levelIndex, name: level.name, difficulty: level.difficulty, restarted}
+    const banner: LevelBanner = {
+      index: this.levelIndex,
+      name: level.name,
+      difficulty: level.difficulty,
+      reason,
+      checkpoint: this.reachedCheckpoints,
+      checkpointCount: level.checkpoints.length,
+    }
     this.game.events.emit(EVT_LEVEL, banner)
+  }
+
+  /** Stellt die Flaggen des aktuellen Levels auf die Map; bereits erreichte sind golden. */
+  private createCheckpoints(): void {
+    for (const checkpoint of this.checkpoints) checkpoint.destroy()
+    this.checkpoints = LEVELS[this.levelIndex].checkpoints.map(
+      (t) => new Checkpoint(this, t * SCROLL_SPEED, PLAYER_X, GROUND_TOP_Y),
+    )
+    this.checkpoints.slice(0, this.reachedCheckpoints).forEach((checkpoint) => checkpoint.activate())
+    this.updateCheckpoints()
+  }
+
+  /** Scrollt die Flaggen mit und merkt sich die zuletzt passierte. */
+  private updateCheckpoints(): void {
+    for (const checkpoint of this.checkpoints) checkpoint.update(this.terrain.scroll)
+
+    const next = this.checkpoints[this.reachedCheckpoints]
+    if (next && this.terrain.scroll >= next.distance) {
+      next.activate()
+      this.reachedCheckpoints++
+      this.announceLevel('checkpoint')
+    }
   }
 
   /** Rein dekorative Pflanze, ohne Kollision — sitzt oben auf dem Grasstreifen. */
@@ -222,15 +266,15 @@ export class GameScene extends Phaser.Scene {
     this.plants.push(plant)
   }
 
-  private spawnEvent(event: LevelEvent): void {
+  private spawnEvent(event: LevelEvent, x = SPAWN_X): void {
     // Hindernisse und Portale stehen auf dem Boden/Hügel, der an ihrem Spawn-Punkt liegt.
-    const floorY = this.terrain.groundY(SPAWN_X - event.width / 2, SPAWN_X + event.width / 2)
+    const floorY = this.terrain.groundY(x - event.width / 2, x + event.width / 2)
     if (event.kind === 'portal') {
-      const portal = new Portal(this, SPAWN_X, floorY - 45)
+      const portal = new Portal(this, x, floorY - 45)
       this.portals.push(portal)
       this.physics.add.overlap(this.player.rect, portal.rect, () => this.hitPortal(portal))
     } else {
-      const obstacle = new Obstacle(this, event.kind, SPAWN_X, floorY)
+      const obstacle = new Obstacle(this, event.kind, x, floorY)
       this.obstacles.push(obstacle)
       this.physics.add.overlap(this.player.rect, obstacle.rect, () => this.hitObstacle(obstacle))
     }
@@ -271,9 +315,40 @@ export class GameScene extends Phaser.Scene {
     this.hechtBoost = 0
   }
 
+  /** Lässt neue Vögel starten und setzt alle an die Position, die zur Levelzeit gehört. */
+  private updateBirds(): void {
+    const {birds} = LEVELS[this.levelIndex]
+    while (this.birdPointer < birds.length && birds[this.birdPointer] - BIRD_LEAD <= this.levelElapsed) {
+      const bird = new Bird(this, birds[this.birdPointer++], PLAYER_X, GROUND_TOP_Y)
+      this.birds.push(bird)
+      this.physics.add.overlap(this.player.rect, bird.rect, () => this.hitBird(bird))
+    }
+
+    for (const bird of this.birds) bird.update(this.levelElapsed)
+    this.birds = this.birds.filter((bird) => {
+      if (!bird.isOffscreen) return true
+      bird.destroy()
+      return false
+    })
+  }
+
+  /** Der Vogel verschwindet beim Treffer, sonst würde ihn der Rückstoß erneut an Gauß vorbeiführen. */
+  private hitBird(bird: Bird): void {
+    if (this.paused || !this.birds.includes(bird)) return
+    this.birds = this.birds.filter((other) => other !== bird)
+    bird.destroy()
+    this.takeHit()
+  }
+
+  private clearBirds(): void {
+    for (const bird of this.birds) bird.destroy()
+    this.birds = []
+  }
+
   private die(): void {
     this.paused = true
     this.physics.pause()
+    for (const bird of this.birds) bird.pause()
     this.cameras.main.shake(260, 0.025)
     this.cameras.main.flash(220, 176, 71, 58)
     this.time.delayedCall(700, () => this.respawnAtCheckpoint())
@@ -287,9 +362,8 @@ export class GameScene extends Phaser.Scene {
     this.activePortal = null
     for (const plant of this.plants) plant.destroy()
     this.plants = []
+    this.clearBirds()
 
-    this.levelElapsed = 0
-    this.eventPointer = 0
     this.worldSpeed = SCROLL_SPEED
     this.hechtBoost = 0
 
@@ -297,11 +371,33 @@ export class GameScene extends Phaser.Scene {
     this.game.events.emit(EVT_HP, this.hp)
 
     this.terrain.load(this.levelIndex)
+    this.rewindTo(LEVELS[this.levelIndex].checkpoints[this.reachedCheckpoints - 1] ?? 0)
     this.player.reset(PLAYER_X)
 
     this.physics.resume()
     this.paused = false
-    this.announceLevel(true)
+    this.announceLevel('restart')
+  }
+
+  /** Setzt Karte und Gelände auf den Zeitpunkt `time` (Sekunden seit Levelbeginn). */
+  private rewindTo(time: number): void {
+    const {events} = LEVELS[this.levelIndex]
+    this.levelElapsed = time
+    this.terrain.scroll = time * SCROLL_SPEED
+    this.terrain.render()
+    this.updateCheckpoints()
+
+    const {birds} = LEVELS[this.levelIndex]
+    const nextBird = birds.findIndex((t) => t > time)
+    this.birdPointer = nextBird === -1 ? birds.length : nextBird
+
+    // Was an dieser Stelle schon sichtbar wäre, direkt an seinen Platz setzen statt an den rechten Rand.
+    const first = events.findIndex((event) => event.t0 > time)
+    this.eventPointer = first === -1 ? events.length : first
+    while (this.eventPointer < events.length && events[this.eventPointer].t0 - SPAWN_LEAD <= time) {
+      const event = events[this.eventPointer++]
+      this.spawnEvent(event, PLAYER_X + (event.t0 - time) * SCROLL_SPEED)
+    }
   }
 
   private hitPortal(portal: Portal): void {
@@ -310,6 +406,7 @@ export class GameScene extends Phaser.Scene {
     this.activePortal = portal
     this.paused = true
     this.physics.pause()
+    for (const bird of this.birds) bird.pause()
     const question: MathQuestion = randomQuestion()
     this.game.events.emit(EVT_QUESTION, question)
   }
@@ -319,6 +416,7 @@ export class GameScene extends Phaser.Scene {
     if (!correct) return
     this.paused = false
     this.physics.resume()
+    for (const bird of this.birds) bird.resume()
     this.activePortal.destroy()
     this.portals = this.portals.filter((p) => p !== this.activePortal)
     this.activePortal = null
@@ -332,14 +430,18 @@ export class GameScene extends Phaser.Scene {
     this.activePortal = null
     for (const plant of this.plants) plant.destroy()
     this.plants = []
+    this.clearBirds()
+    this.birdPointer = 0
 
     this.levelIndex = (this.levelIndex + 1) % LEVELS.length
     this.levelElapsed = 0
     this.eventPointer = 0
+    this.reachedCheckpoints = 0
 
     this.terrain.load(this.levelIndex)
+    this.createCheckpoints()
     this.cameras.main.setBackgroundColor(LEVELS[this.levelIndex].background)
-    this.announceLevel(false)
+    this.announceLevel('level')
   }
 
   update(_time: number, deltaMs: number): void {
@@ -364,6 +466,7 @@ export class GameScene extends Phaser.Scene {
     for (const plant of this.plants) plant.x -= speed * dt
     this.terrain.scroll += speed * dt
     this.terrain.render()
+    this.updateCheckpoints()
     this.background.tilePositionX += speed * dt * BACKGROUND_PARALLAX
 
     this.plantTimer -= dt
@@ -373,9 +476,9 @@ export class GameScene extends Phaser.Scene {
     }
 
     const level = LEVELS[this.levelIndex]
-    // Die Karte läuft um den Boost schneller durch, damit der Abstand zwischen Hindernissen
-    // (in px) gleich bleibt und neue Hindernisse nicht zu dicht auf bereits sichtbare folgen.
-    this.levelElapsed += dt * (1 + this.hechtBoost / SCROLL_SPEED)
+    // Die Levelzeit folgt der tatsächlich zurückgelegten Strecke (schneller beim Hecht, langsamer nach
+    // einem Rückstoß), damit Hindernisse, Vögel und Gelände zueinander passend bleiben.
+    this.levelElapsed += (dt * speed) / SCROLL_SPEED
 
     while (this.eventPointer < level.events.length) {
       const event = level.events[this.eventPointer]
@@ -383,6 +486,7 @@ export class GameScene extends Phaser.Scene {
       this.spawnEvent(event)
       this.eventPointer++
     }
+    this.updateBirds()
 
     this.obstacles = this.obstacles.filter((obstacle) => {
       if (obstacle.isOffscreen) {

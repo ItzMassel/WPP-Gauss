@@ -150,6 +150,23 @@ export function toStep(q: SanityQuestionDoc, section: string): Step | null {
   }
 }
 
+/** Vorlesungen mit Rechenaufgaben, vor denen auf Stift und Papier hingewiesen wird (Sanity-ID). */
+const PAPER_LECTURES = new Set([
+  '5dfbdfc8-d74c-4222-a4a9-b61302711458', // Lektion 3
+])
+
+function paperWarning(lecture: SanityLectureDoc): Step {
+  return {
+    id: `${lecture._id}-paper`,
+    section: lecture.title,
+    kind: 'info',
+    title: 'Achtung: Du brauchst Papier!',
+    emblem: '✎',
+    text: 'Für diese Lektion brauchst du ein Blatt Papier und einen Stift. Lege beides bereit, bevor du weitermachst.',
+    facts: [],
+  }
+}
+
 /** Alle Vorlesungen in Reihenfolge → eine flache Liste von Schritten (jede Frage nur einmal). */
 export function buildSteps(lectures: SanityLectureDoc[]): Step[] {
   const seen = new Set<string>()
@@ -176,6 +193,8 @@ export function buildSteps(lectures: SanityLectureDoc[]): Step[] {
         facts: [],
       })
     }
+    // Der Papier-Hinweis kommt zuletzt, direkt vor der ersten Aufgabe.
+    if (PAPER_LECTURES.has(lecture._id) && exercises.length > 0) infos.push(paperWarning(lecture))
     steps.push(...infos, ...exercises)
   }
   return steps

@@ -279,6 +279,7 @@ function Lesson({steps}: {steps: Step[]}) {
   const [leaving, setLeaving] = useState(false)
   const [heartHits, setHeartHits] = useState(0)
   const [xpGains, setXpGains] = useState(0)
+  const [wasReset, setWasReset] = useState(false)
 
   const item = queue[pos]
   const step = item?.step
@@ -354,10 +355,29 @@ function Lesson({steps}: {steps: Step[]}) {
     window.scrollTo({top: 0})
   }
 
+  // Wer den Tab oder das Fenster verlässt, beginnt die Lektion von vorn.
+  useEffect(() => {
+    if (phase !== 'play') return
+    function reset() {
+      if (pos === 0 && status === 'idle' && hearts === MAX_HEARTS) return // noch nichts zu verlieren
+      restart()
+      setWasReset(true)
+    }
+    function onVisibility() {
+      if (document.hidden) reset()
+    }
+    window.addEventListener('blur', reset) // anderes Fenster oder Programm
+    document.addEventListener('visibilitychange', onVisibility) // anderer Tab, minimiert
+    return () => {
+      window.removeEventListener('blur', reset)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  })
+
   // Tastatur: Enter prüft/weiter, 1–4 wählen eine Antwort
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (leaving || phase !== 'play' || failed || !step) return
+      if (leaving || wasReset || phase !== 'play' || failed || !step) return
       if (e.key === 'Enter') {
         // Im Freitextfeld erzeugt Enter einen Zeilenumbruch, Strg/Cmd+Enter prüft.
         if (e.target instanceof HTMLTextAreaElement && !e.ctrlKey && !e.metaKey) return
@@ -593,6 +613,21 @@ function Lesson({steps}: {steps: Step[]}) {
                 Weiter
               </button>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* ── Dialog: Fortschritt zurückgesetzt ── */}
+      {wasReset && (
+        <div className="ls-modal" role="dialog" aria-modal="true" aria-labelledby="ls-reset-title">
+          <div className="ls-modal-box">
+            <h3 id="ls-reset-title">Fortschritt zurückgesetzt</h3>
+            <p>Du hast den Tab oder das Fenster verlassen. Die Lektion beginnt wieder von vorn.</p>
+            <div className="ls-actions">
+              <button className="ls-btn" autoFocus onClick={() => setWasReset(false)}>
+                Neu beginnen
+              </button>
+            </div>
           </div>
         </div>
       )}

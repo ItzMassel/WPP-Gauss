@@ -140,7 +140,9 @@ export default function GaussRunner() {
           }}
         >
           <div style={{fontSize: '0.6rem', letterSpacing: '0.2em', textTransform: 'uppercase', color: 'var(--color-accent)'}}>
-            {level.restarted ? 'Checkpoint · Neustart' : `Checkpoint · Level ${level.index + 1}`}
+            {level.reason === 'level' && `Checkpoint · Level ${level.index + 1}`}
+            {level.reason === 'restart' && 'Checkpoint · Neustart'}
+            {level.reason === 'checkpoint' && `Checkpoint ${level.checkpoint}/${level.checkpointCount} erreicht`}
           </div>
           <div style={{fontFamily: "'Playfair Display', Georgia, serif", fontWeight: 700, fontSize: '1.1rem', color: 'var(--color-text)'}}>
             {level.name}

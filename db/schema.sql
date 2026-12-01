@@ -49,3 +49,22 @@ DROP INDEX IF EXISTS point_events_once_key;
 CREATE UNIQUE INDEX IF NOT EXISTS point_events_once_key
   ON point_events (user_id, source, source_ref)
   WHERE source = 'quiz';
+
+-- Only the API may access this data. Supabase also exposes the public schema over
+-- its Data API: RLS without any policy blocks that, while the table owner (the
+-- role the API connects as) is not affected.
+ALTER TABLE users        ENABLE ROW LEVEL SECURITY;
+ALTER TABLE point_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sessions     ENABLE ROW LEVEL SECURITY;
+
+-- Views bypass RLS unless they run with the caller's rights.
+ALTER VIEW user_points SET (security_invoker = true);
+
+-- Supabase's API roles (they don't exist on a plain PostgreSQL server).
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+    REVOKE ALL ON users, point_events, sessions, user_points FROM anon, authenticated;
+  END IF;
+END
+$$;

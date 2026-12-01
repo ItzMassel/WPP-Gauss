@@ -63,6 +63,14 @@ export const JUMP_AIRTIME = (2 * JUMP_SPEED) / GRAVITY_Y
 
 export const PORTAL_WIDTH = 50
 
+/** Eigentempo eines Vogels: um so viel kommt er Gauß schneller entgegen als die Welt scrollt, in px/s. */
+export const BIRD_OWN_SPEED = 120
+/** Hitbox des Vogels (kleiner als die Grafik, damit knappe Sprünge verziehen werden). */
+export const BIRD_WIDTH = 40
+export const BIRD_HEIGHT = 16
+/** Abstand zwischen Boden und Unterkante der Vogel-Hitbox am Treffpunkt: nur per Sprung auszuweichen. */
+export const BIRD_CLEARANCE = 14
+
 /** Leben, Rückstoß und Wiederbeschleunigung nach einer Hindernis-Kollision. */
 export const MAX_HP = 3
 export const BLOCK_SIZE = 32

@@ -73,6 +73,11 @@ const END_FLAT = 48 // Spalten flacher Auslauf vor dem Checkpoint (~6 s)
 const ZONE_BEFORE = 7 // freie Spalten vor einem Hindernis (Anlauf + Absprung)
 const ZONE_AFTER = 7 // freie Spalten nach einem Hindernis (Landung, Hecht-Vorspulen)
 const PORTAL_ZONE = 4
+const CHECKPOINT_BEFORE = 4 // flache Spalten rund um eine Checkpoint-Flagge,
+const CHECKPOINT_AFTER = 10 // dahinter mehr, damit nach dem Neustart keine Wand wartet
+const BIRD_ZONE_BEFORE = 5 // flache Spalten rund um den Treffpunkt mit einem Vogel (Absprung + Landung),
+const BIRD_ZONE_AFTER = 9 // dahinter mehr, weil er dort im Tiefflug anfliegt
+const FIRST_LEVEL_MAX_HEIGHT = 3
 const MAX_PEAK = [4, 5, 6, 6] // höchster Berg je Level
 const CANYON_CHANCE = [0.35, 0.45, 0.5, 0.55]
 
@@ -132,7 +137,7 @@ export function generateTerrain({levelIndex, columns, rows, rng}: TerrainContext
   const maxRise = level === 0 ? 1 : 2
   const maxPeak = Math.min(MAX_PEAK[level], rows - 2)
 
-  // 1. Zonen, die flach bleiben müssen: Start, Ende und rund um jedes Hindernis/Portal.
+  // 1. Zonen, die flach bleiben müssen: Start, Ende, Checkpoints und rund um jedes Hindernis/Portal.
   //    Ein Ereignis mit Ankunftszeit t0 steht bei Weltpixel t0 * SCROLL_SPEED + Spielerposition (120).
   const reserved = new Array<boolean>(columns).fill(false)
   const reserve = (from: number, to: number) => {
@@ -144,6 +149,10 @@ export function generateTerrain({levelIndex, columns, rows, rng}: TerrainContext
     const center = Math.round((event.t0 * SCROLL_SPEED + 120) / BLOCK_SIZE)
     if (event.kind === 'portal') reserve(center - PORTAL_ZONE, center + PORTAL_ZONE)
     else reserve(center - ZONE_BEFORE, center + ZONE_AFTER)
+  }
+  for (const t of LEVELS[levelIndex]?.checkpoints ?? []) {
+    const center = Math.round((t * SCROLL_SPEED + 120) / BLOCK_SIZE)
+    reserve(center - CHECKPOINT_BEFORE, center + CHECKPOINT_AFTER)
   }
 
   // 2. Höhenprofil: in jede freie Lücke passende Berge/Schluchten setzen.
@@ -171,6 +180,21 @@ export function generateTerrain({levelIndex, columns, rows, rng}: TerrainContext
 
     piece.forEach((height, i) => (heights[col + i] = height))
     col += piece.length + randInt(rng, 3, 6) // flaches Zwischenstück
+  }
+
+  // Level 1: vier Stufen mit schmalen Tritten hintereinander sind kaum ohne Treffer zu schaffen, daher
+  // werden die Gipfel nachträglich gekappt (so bleibt der Rest der Karte gleich).
+  if (level === 0) for (let c = 0; c < columns; c++) heights[c] = Math.min(heights[c], FIRST_LEVEL_MAX_HEIGHT)
+
+  // Wo ein Vogel angreift, wird der ganze Berg eingeebnet. Erst nachträglich, damit der Rest der Karte
+  // gleich bleibt; ein komplett entferntes Stück hinterlässt keine unüberwindbaren Kanten.
+  for (const t of LEVELS[levelIndex]?.birds ?? []) {
+    const center = Math.round((t * SCROLL_SPEED + 120) / BLOCK_SIZE)
+    let from = center - BIRD_ZONE_BEFORE
+    let to = center + BIRD_ZONE_AFTER
+    while (from > 0 && heights[from] > 0) from--
+    while (to < columns - 1 && heights[to] > 0) to++
+    heights.fill(0, Math.max(0, from), to + 1)
   }
 
   // 3. Höhenprofil in Blöcke umsetzen.

@@ -70,21 +70,40 @@ export const question = defineType({
     }),
     defineField({
       name: 'correctNumber',
-      title: 'Richtige Zahl',
+      title: 'Richtige Zahl (genau)',
       type: 'number',
+      description:
+        'Die genaue Zahl, z. B. 1777 oder 3.14 (Dezimalpunkt). Ohne Bereich unten muss die Eingabe exakt diese Zahl sein.',
       hidden: ({document}) => document?.type !== 'guess',
+      validation: (Rule) =>
+        Rule.custom((value, context) =>
+          context.document?.type === 'guess' && (value === undefined || value === null)
+            ? 'Bitte die genaue Zahl eingeben.'
+            : true,
+        ),
     }),
     defineField({
       name: 'rangeMin',
       title: 'Bereich: Minimum (optional)',
       type: 'number',
+      description: 'Nur ausfüllen, wenn auch ein Wert im Bereich als richtig gelten soll. Sonst leer lassen = genaue Zahl.',
       hidden: ({document}) => document?.type !== 'guess',
     }),
     defineField({
       name: 'rangeMax',
       title: 'Bereich: Maximum (optional)',
       type: 'number',
+      description: 'Muss zusammen mit dem Minimum ausgefüllt werden.',
       hidden: ({document}) => document?.type !== 'guess',
+      validation: (Rule) =>
+        Rule.custom((value, context) => {
+          const min = (context.document as {rangeMin?: number} | undefined)?.rangeMin
+          const hasMin = min !== undefined && min !== null
+          const hasMax = value !== undefined && value !== null
+          if (hasMin !== hasMax) return 'Minimum und Maximum immer zusammen angeben (oder beide leer lassen).'
+          if (hasMin && hasMax && min > value) return 'Maximum muss größer oder gleich dem Minimum sein.'
+          return true
+        }),
     }),
     defineField({
       name: 'sortItems',
