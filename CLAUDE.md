@@ -12,14 +12,14 @@ This is a monorepo with three workspaces:
 
 - **`web/`** — React 19 frontend (Vite + TypeScript + Tailwind CSS v4)
 - **`studio/`** — Sanity CMS studio for content management
-- **`server/`** — Express + PostgreSQL API for user accounts and Gauß-Punkte (schema in `db/schema.sql`; DB lives on the `chessperiment` SSH host, bound to localhost — `npm run dev` also starts the API and the SSH tunnel to the DB, config in `server/.env.local`)
+- **`server/`** — Express + PostgreSQL API for user accounts and Gauß-Punkte (schema in `db/schema.sql`; DB is hosted on Supabase and used as plain PostgreSQL — no `supabase-js` or Supabase Auth; config in `server/.env.local`: `DATABASE_URL` is the Session pooler string, `DATABASE_CA_FILE` points to the Supabase CA certificate in `server/`. New tables need row level security enabled, otherwise Supabase's Data API exposes them)
 
 ## Commands
 
 Run from the repo root:
 
 ```bash
-npm run dev           # Start web, studio, API server and DB tunnel concurrently
+npm run dev           # Start web, studio and API server concurrently
 npm run dev:web       # Web frontend only 
 Vite dev server)
 npm run dev:studio    # Sanity studio only

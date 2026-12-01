@@ -1,4 +1,4 @@
--- Gauß app schema (PostgreSQL 16, database "gauss" on chessperiment).
+-- Gauß app schema (PostgreSQL on Supabase).
 -- Idempotent: safe to re-run.
 
 CREATE TABLE IF NOT EXISTS users (
