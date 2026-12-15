@@ -8,10 +8,11 @@ An educational app for learning about Gauß (the mathematician), where users ear
 
 ## Project Structure
 
-This is a monorepo with three workspaces:
+This is a monorepo with four workspaces:
 
 - **`web/`** — React 19 frontend (Vite + TypeScript + Tailwind CSS v4)
 - **`studio/`** — Sanity CMS studio for content management
+- **`agent/`** — Express service that runs a Claude Code agent per session, opens one PR and one preview per session (`agent/README.md`; the UI is `web/src/agent/`, route `/bearbeiten`)
 - **`server/`** — Express + PostgreSQL API for user accounts and Gauß-Punkte (schema in `db/schema.sql`; DB is hosted on Supabase and used as plain PostgreSQL — no `supabase-js` or Supabase Auth; config in `server/.env.local`: `DATABASE_URL` is the Session pooler string, `DATABASE_CA_FILE` points to the Supabase CA certificate in `server/`. New tables need row level security enabled, otherwise Supabase's Data API exposes them)
 
 ## Commands
@@ -25,6 +26,7 @@ Vite dev server)
 npm run dev:studio    # Sanity studio only
 npm run build:web     # Build web frontend
 npm run build:studio  # Build Sanity studio
+npm run dev:agent     # Website agent service only (see agent/README.md)
 ```
 
 Run from within `web/`:
