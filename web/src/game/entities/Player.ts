@@ -229,6 +229,12 @@ export class Player {
     }
   }
 
+  /** Gauß ist von oben auf einen Gegner gesprungen: Er federt kurz wieder nach oben ab. */
+  bounceOffEnemy(): void {
+    this.body.setVelocityY(-JUMP_SPEED * 0.7)
+    this.state = 'jump'
+  }
+
   private startJump(): void {
     this.body.setVelocityY(-JUMP_SPEED)
     this.state = 'jump'
