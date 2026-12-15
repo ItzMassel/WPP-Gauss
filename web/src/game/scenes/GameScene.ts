@@ -75,6 +75,12 @@ export class GameScene extends Phaser.Scene {
   private reachedCheckpoints = 0
 
   private background!: Phaser.GameObjects.TileSprite
+  private groundScroll?: {
+    grass: Phaser.GameObjects.TileSprite
+    dirt: Phaser.GameObjects.TileSprite
+    grassScale: number
+    dirtScale: number
+  }
 
   private plants: Phaser.GameObjects.Image[] = []
   private plantTimer = Phaser.Math.Between(PLANT_GAP_MIN * 1000, PLANT_GAP_MAX * 1000) / 1000
@@ -125,6 +131,7 @@ export class GameScene extends Phaser.Scene {
     const dirtY = GROUND_TOP_Y + GRASS_STRIP_HEIGHT + dirtHeight / 2
     const dirtSprite = this.add.tileSprite(GAME_WIDTH / 2, dirtY, GAME_WIDTH * 2, dirtHeight, 'dirt')
     dirtSprite.setTileScale(dirtTileScale, dirtTileScale)
+    this.groundScroll = {grass: grassSprite, dirt: dirtSprite, grassScale: grassTileScale, dirtScale: dirtTileScale}
 
     const ground = this.physics.add.staticGroup()
     ground.add(grassSprite)
@@ -466,6 +473,12 @@ export class GameScene extends Phaser.Scene {
     for (const plant of this.plants) plant.x -= speed * dt
     this.terrain.scroll += speed * dt
     this.terrain.render()
+    // Der flache Basisboden scrollt mit der Welt mit, sonst wirkt er wie an Gauß festgeklebt.
+    const base = this.groundScroll
+    if (base) {
+      base.grass.tilePositionX = this.terrain.scroll / base.grassScale
+      base.dirt.tilePositionX = this.terrain.scroll / base.dirtScale
+    }
     this.updateCheckpoints()
     this.background.tilePositionX += speed * dt * BACKGROUND_PARALLAX
 

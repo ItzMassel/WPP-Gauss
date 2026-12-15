@@ -121,7 +121,7 @@ function canyon(rimLeft: number, rimRight: number, maxRise: number, rng: Rng): n
   return [
     ...ascend(rimLeft, maxRise, rng),
     ...plateau(rimLeft, randInt(rng, 2, 4)),
-    ...plateau(0, randInt(rng, 4, 6)), // Schluchtgrund: lang genug zum Anlauf für die Gegenwand
+    ...plateau(0, randInt(rng, 6, 8)), // Schluchtgrund: lang genug zum Anlauf für die Gegenwand
     ...ascend(rimRight, maxRise, rng),
     ...plateau(rimRight, randInt(rng, 2, 4)),
     ...descend(rimRight, rng),
@@ -179,7 +179,7 @@ export function generateTerrain({levelIndex, columns, rows, rng}: TerrainContext
     if (piece.length === 0 && room >= 6) piece = mountain(1, maxRise, rng) // kleiner Hügel als Notlösung
 
     piece.forEach((height, i) => (heights[col + i] = height))
-    col += piece.length + randInt(rng, 3, 6) // flaches Zwischenstück
+    col += piece.length + randInt(rng, 7, 11) // flaches Zwischenstück (großzügig, damit Sprünge nicht auf die Millisekunde passen müssen)
   }
 
   // Level 1: vier Stufen mit schmalen Tritten hintereinander sind kaum ohne Treffer zu schaffen, daher
