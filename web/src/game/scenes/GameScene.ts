@@ -340,11 +340,12 @@ export class GameScene extends Phaser.Scene {
     // Von oben daraufgesprungen (fallend, Füße knapp über dem Vogel): Der Vogel geht kaputt, Gauß nimmt keinen Schaden.
     const birdTop = bird.rect.y - bird.rect.height / 2
     const stomped = this.player.state !== 'hecht' && this.player.body.velocity.y > 0 && this.player.body.bottom - birdTop <= 24
-    bird.destroy()
     if (stomped) {
+      bird.defeat()
       this.player.bounceOffEnemy()
       return
     }
+    bird.destroy()
     this.takeHit()
   }
 
