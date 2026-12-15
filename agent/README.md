@@ -36,7 +36,8 @@ Previews use the **real Gauß API** (same as production); changes to `server/` a
 ## Setup on the server (once)
 
 1. Create a **fine-grained GitHub token** for `ItzMassel/WPP-Gauss` with *Contents: read/write* and *Pull requests: read/write*.
-2. Merge this to `main` (the server clones `main`), then: `ssh -t chessperiment 'sudo bash -s' < agent/deploy/setup.sh`
+2. Merge this to `main` (the server clones `main`), then upload and run the script (don't pipe it into `sudo`, which needs the tty for the password):
+   `scp agent/deploy/setup.sh chessperiment:/tmp/gauss-setup.sh` and `ssh -t chessperiment "sudo bash /tmp/gauss-setup.sh"`
    (creates the user, installs Claude Code CLI, nginx helper + sudoers entry, nginx site, builds and starts pm2 `gauss-agent`).
    The first run creates `/etc/gauss-agent.env` and stops so you can add `GITHUB_TOKEN`; run it again afterwards.
 3. `ssh -t chessperiment 'sudo -iu gauss-agent claude'` and log in (`/login`).
