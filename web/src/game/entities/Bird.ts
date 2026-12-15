@@ -73,6 +73,39 @@ export class Bird {
     return this.rect.x < -80
   }
 
+  /** Zerstörungs-Animation: Der Vogel wird platt gedrückt, wirbelt davon, fällt und blendet aus. */
+  defeat(): void {
+    const scene = this.sprite.scene
+    const sprite = this.sprite
+    this.rect.destroy()
+    sprite.anims.stop()
+    sprite.setTexture('bird-2')
+
+    // Erst platt gedrückt ...
+    scene.tweens.add({
+      targets: sprite,
+      scaleX: SCALE * 1.4,
+      scaleY: SCALE * 0.4,
+      duration: 90,
+      yoyo: false,
+      onComplete: () => {
+        // ... dann dreht er sich weg, fällt und verschwindet.
+        scene.tweens.add({
+          targets: sprite,
+          x: sprite.x - 60,
+          y: sprite.y + 90,
+          angle: -270,
+          alpha: 0,
+          scaleX: SCALE,
+          scaleY: SCALE,
+          duration: 450,
+          ease: 'Quad.easeIn',
+          onComplete: () => sprite.destroy(),
+        })
+      },
+    })
+  }
+
   destroy(): void {
     this.sprite.destroy()
     this.rect.destroy()

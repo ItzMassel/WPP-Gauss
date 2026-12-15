@@ -343,6 +343,15 @@ export class GameScene extends Phaser.Scene {
   private hitBird(bird: Bird): void {
     if (this.paused || !this.birds.includes(bird)) return
     this.birds = this.birds.filter((other) => other !== bird)
+
+    // Von oben daraufgesprungen (fallend, Füße knapp über dem Vogel): Der Vogel geht kaputt, Gauß nimmt keinen Schaden.
+    const birdTop = bird.rect.y - bird.rect.height / 2
+    const stomped = this.player.state !== 'hecht' && this.player.body.velocity.y > 0 && this.player.body.bottom - birdTop <= 24
+    if (stomped) {
+      bird.defeat()
+      this.player.bounceOffEnemy()
+      return
+    }
     bird.destroy()
     this.takeHit()
   }
