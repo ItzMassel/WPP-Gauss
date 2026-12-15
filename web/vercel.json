@@ -1,6 +1,7 @@
 {
   "rewrites": [
     { "source": "/api/:path*", "destination": "https://gauss.212.227.210.13.sslip.io/api/:path*" },
+    { "source": "/agent-api/:path*", "destination": "https://gauss-agent.chessperiment.app/:path*" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }

@@ -7,6 +7,8 @@ import GamePage from './pages/GamePage.tsx'
 import GaussLessonPage from './pages/GaussLessonPage.tsx'
 import AuthPage from './pages/AuthPage.tsx'
 import LeaderboardPage from './pages/LeaderboardPage.tsx'
+import AgentPage from './agent/AgentPage.tsx'
+import AgentLauncher from './agent/AgentLauncher.tsx'
 import {AuthProvider} from './auth/AuthContext'
 import {applyTheme} from './theme/applyTheme'
 
@@ -22,7 +24,9 @@ createRoot(document.getElementById('root')!).render(
         <Route path="/lektion" element={<GaussLessonPage />} />
         <Route path="/rangliste" element={<LeaderboardPage />} />
         <Route path="/anmelden" element={<AuthPage />} />
+        <Route path="/bearbeiten" element={<AgentPage />} />
       </Routes>
+      <AgentLauncher />
       </AuthProvider>
     </BrowserRouter>
   </StrictMode>,
