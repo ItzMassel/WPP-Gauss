@@ -32,8 +32,8 @@ const RUN_ANIM_KEY = 'player-run'
 const RUN_FRAME_RATE = 10
 /** Sichtbare Höhe der Grafik, etwas größer als die Hitbox, damit Gauß nicht gestaucht wirkt. */
 const VISUAL_HEIGHT = PLAYER_HEIGHT * 1.2
-/** Sichtbare Anhebung ggü. der Hitbox, damit Gauß auf dem Gras steht statt darin zu versinken. */
-const VISUAL_LIFT = 2
+/** Sichtbarer Versatz ggü. der Hitbox: negativ = Füße stehen leicht im Gras, damit Gauß nicht schwebt. */
+const VISUAL_LIFT = -3
 
 /** Grafik-Maße im flachen Hecht (nach 90°-Drehung: Dicke = senkrecht, Länge = waagerecht). */
 const LIE_THICKNESS = 30

@@ -34,10 +34,14 @@ export class Terrain {
   /** Eine Bitmaske pro Spalte: Bit r gesetzt = Block in Reihe r. */
   private columns: number[] = []
   private readonly pool: Phaser.GameObjects.Image[] = []
+  /** Erde-Stücke, die den Basis-Grasstreifen unter Hügeln verdecken. */
+  private readonly patchPool: Phaser.GameObjects.Image[] = []
+  private readonly grassStripHeight: number
   private readonly scene: Phaser.Scene
 
   constructor(scene: Phaser.Scene, {groundTopY, viewWidth, grassStripHeight}: TerrainOptions) {
     this.scene = scene
+    this.grassStripHeight = grassStripHeight
     this.groundTopY = groundTopY
     this.viewWidth = viewWidth
     this.bakeTextures(grassStripHeight)
@@ -121,11 +125,19 @@ export class Terrain {
     const first = Math.floor(this.scroll / BLOCK_SIZE)
     const last = Math.floor((this.scroll + this.viewWidth) / BLOCK_SIZE)
     let used = 0
+    let patches = 0
 
     for (let col = first; col <= last; col++) {
       const mask = this.mask(col)
       if (!mask) continue
       const x = Math.round(col * BLOCK_SIZE - this.scroll)
+      // Unter einem Hügel soll kein Gras auf Bodenhöhe zu sehen sein: der Basis-Grasstreifen
+      // wird dort mit einem Stück Erde überdeckt.
+      if (mask & 1) {
+        const patch = (this.patchPool[patches] ??= this.scene.add.image(0, 0, TEX_DIRT).setOrigin(0, 0))
+        patch.setCrop(0, 0, BLOCK_SIZE, this.grassStripHeight).setPosition(x, this.groundTopY).setVisible(true)
+        patches++
+      }
       for (let row = 0; row < TERRAIN_ROWS; row++) {
         if (!(mask & (1 << row))) continue
         const sprite = (this.pool[used] ??= this.scene.add.image(0, 0, TEX_DIRT).setOrigin(0, 0))
@@ -136,6 +148,7 @@ export class Terrain {
       }
     }
     for (let i = used; i < this.pool.length; i++) this.pool[i].setVisible(false)
+    for (let i = patches; i < this.patchPool.length; i++) this.patchPool[i].setVisible(false)
   }
 
   private mask(col: number): number {
