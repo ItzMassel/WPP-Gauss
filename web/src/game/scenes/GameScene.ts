@@ -4,11 +4,12 @@ import {Portal} from '../entities/Portal'
 import {Obstacle} from '../entities/Obstacle'
 import {Checkpoint} from '../entities/Checkpoint'
 import {Bird} from '../entities/Bird'
+import {Feather} from '../entities/Feather'
 import {GRASS_CROP_RATIO, Terrain} from '../entities/Terrain'
 import colors from '../../theme/colors'
 import {randomQuestion, type MathQuestion} from '../data/questions'
 import {LEVELS, LEVEL_DURATION, type LevelEvent} from '../data/levels'
-import {BIRD_OWN_SPEED, HECHT_BOOST_DECAY, HECHT_SPEED_BOOST, KNOCKBACK_DISTANCE, MAX_HP, SCROLL_SPEED, SPEED_ACCEL} from '../data/physics'
+import {BIRD_OWN_SPEED, FEATHER_DURATION, HECHT_BOOST_DECAY, HECHT_SPEED_BOOST, KNOCKBACK_DISTANCE, MAX_HP, SCROLL_SPEED, SPEED_ACCEL} from '../data/physics'
 
 export const GAME_WIDTH = 800
 export const GAME_HEIGHT = 400
@@ -63,6 +64,7 @@ export class GameScene extends Phaser.Scene {
   private portals: Portal[] = []
   private birds: Bird[] = []
   private birdPointer = 0
+  private feathers: Feather[] = []
   private terrain!: Terrain
   private paused = false
   private activePortal: Portal | null = null
@@ -94,6 +96,7 @@ export class GameScene extends Phaser.Scene {
   private staminaBar!: Phaser.GameObjects.Graphics
   private staminaLabel!: Phaser.GameObjects.Text
   private staminaReady = true
+  private featherLabel!: Phaser.GameObjects.Text
 
   constructor() {
     super('GameScene')
@@ -165,6 +168,9 @@ export class GameScene extends Phaser.Scene {
       .text(STAMINA_X, STAMINA_Y - 14, 'HECHT · BEREIT', {fontFamily: 'Georgia, serif', fontSize: '10px', color: colors.accent})
       .setDepth(100)
     this.drawStamina()
+    this.featherLabel = this.add
+      .text(STAMINA_X, STAMINA_Y + STAMINA_HEIGHT + 6, '', {fontFamily: 'Georgia, serif', fontSize: '10px', color: colors.accent})
+      .setDepth(100)
 
     // Gehaltene Leertaste sendet Wiederholungs-Events — die würden sonst sofort den Hecht auslösen.
     this.input.keyboard?.on('keydown-SPACE', (event: KeyboardEvent) => {
@@ -261,8 +267,47 @@ export class GameScene extends Phaser.Scene {
     if (next && this.terrain.scroll >= next.distance) {
       next.activate()
       this.reachedCheckpoints++
+      this.healFully()
       this.announceLevel('checkpoint')
     }
+  }
+
+  /** Checkpoint erreicht: alle Leben werden aufgefüllt. */
+  private healFully(): void {
+    if (this.hp >= MAX_HP) return
+    this.hp = MAX_HP
+    this.game.events.emit(EVT_HP, this.hp)
+  }
+
+  /** Richtige Antwort: Gauß bekommt ein Leben zurück. */
+  private healOne(): void {
+    if (this.hp >= MAX_HP) return
+    this.hp += 1
+    this.game.events.emit(EVT_HP, this.hp)
+  }
+
+  /** Sammelt Federn ein, die Gauß berührt, und scrollt die übrigen mit der Welt. */
+  private updateFeathers(dt: number, speed: number): void {
+    for (const feather of this.feathers) feather.update(dt, speed)
+    this.feathers = this.feathers.filter((feather) => {
+      if (feather.overlaps(this.player.rect)) {
+        this.player.grantHighJump(FEATHER_DURATION)
+        feather.destroy()
+        return false
+      }
+      if (feather.isOffscreen) {
+        feather.destroy()
+        return false
+      }
+      return true
+    })
+    const remaining = this.player.highJumpRemaining
+    this.featherLabel.setText(remaining > 0 ? `FEDER · HOCH SPRINGEN ${Math.ceil(remaining)} s` : '')
+  }
+
+  private clearFeathers(): void {
+    for (const feather of this.feathers) feather.destroy()
+    this.feathers = []
   }
 
   /** Rein dekorative Pflanze, ohne Kollision — sitzt oben auf dem Grasstreifen. */
@@ -348,6 +393,8 @@ export class GameScene extends Phaser.Scene {
     const birdTop = bird.rect.y - bird.rect.height / 2
     const stomped = this.player.state !== 'hecht' && this.player.body.velocity.y > 0 && this.player.body.bottom - birdTop <= 24
     if (stomped) {
+      const {x, y} = bird.rect
+      this.feathers.push(new Feather(this, x, y, (fx) => this.terrain.groundY(fx - 6, fx + 6)))
       bird.defeat()
       this.player.bounceOffEnemy()
       return
@@ -379,6 +426,7 @@ export class GameScene extends Phaser.Scene {
     for (const plant of this.plants) plant.destroy()
     this.plants = []
     this.clearBirds()
+    this.clearFeathers()
 
     this.worldSpeed = SCROLL_SPEED
     this.hechtBoost = 0
@@ -430,6 +478,7 @@ export class GameScene extends Phaser.Scene {
   private onAnswer(correct: boolean): void {
     if (!this.paused || !this.activePortal) return
     if (!correct) return
+    this.healOne()
     this.paused = false
     this.physics.resume()
     for (const bird of this.birds) bird.resume()
@@ -447,6 +496,7 @@ export class GameScene extends Phaser.Scene {
     for (const plant of this.plants) plant.destroy()
     this.plants = []
     this.clearBirds()
+    this.clearFeathers()
     this.birdPointer = 0
 
     this.levelIndex = (this.levelIndex + 1) % LEVELS.length
@@ -509,8 +559,9 @@ export class GameScene extends Phaser.Scene {
       this.eventPointer++
     }
     this.updateBirds()
+    this.updateFeathers(dt, speed)
 
-    this.obstacles = this.obstacles.filter((obstacle) => {
+    this.obstacles =this.obstacles.filter((obstacle) => {
       if (obstacle.isOffscreen) {
         obstacle.destroy()
         return false

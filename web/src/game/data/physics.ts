@@ -80,6 +80,11 @@ export const KNOCKBACK_DISTANCE = 3 * BLOCK_SIZE
 export const SPEED_RAMP_TIME = 1.2
 export const SPEED_ACCEL = SCROLL_SPEED / SPEED_RAMP_TIME
 
+/** Feder-Power-up: Sprunggeschwindigkeit wird mit diesem Faktor multipliziert ... */
+export const FEATHER_JUMP_MULTIPLIER = 1.3
+/** ... und hält so viele Sekunden. */
+export const FEATHER_DURATION = 10
+
 /** Dauer der schnellen Dreh-Animation zu Beginn des Hechtens (dreht sofort, statt über die ganze Flugzeit). */
 export const HECHT_ROTATE_DURATION = 0.15
 
