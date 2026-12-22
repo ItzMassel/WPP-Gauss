@@ -54,12 +54,19 @@ const MAX_DT = 0.05
  * über die Füße, setzt sich Gauß obendrauf, statt gegen die Wand zu prallen.
  */
 const STEP_FORGIVENESS = 8
+/** Ohne Hecht (Lava-Level): so kurz nach der Kante bzw. vor der Landung zählt ein Sprung noch, in Sekunden. */
+const COYOTE_TIME = 0.09
+const JUMP_BUFFER_TIME = 0.1
 
 export class Player {
   /** Unsichtbare Hitbox, treibt die komplette Physik — von der Grafik komplett entkoppelt. */
   readonly rect: Phaser.GameObjects.Rectangle
   readonly body: Phaser.Physics.Arcade.Body
   state: PlayerState = 'run'
+  /** Im Lava-Level aus: ein Druck in der Luft löst dann keinen Hecht aus. */
+  hechtEnabled = true
+  private airTime = 0
+  private jumpBuffer = 0
 
   private readonly scene: Phaser.Scene
   private readonly groundTopY: number
@@ -214,6 +221,11 @@ export class Player {
    * löst den Hecht aus — auch direkt im selben Frame nach dem Absprung —, sofern die Ausdauer voll ist.
    */
   jump(): void {
+    if (!this.hechtEnabled) {
+      if (this.state !== 'jump' && (this.isGrounded || this.airTime <= COYOTE_TIME)) this.startJump()
+      else this.jumpBuffer = JUMP_BUFFER_TIME
+      return
+    }
     if (this.state === 'hecht') {
       // Aus dem Bauchrutschen heraus sofort wieder abspringen.
       if (this.hechtPhase === 'slide') {
@@ -235,7 +247,27 @@ export class Player {
     this.state = 'jump'
   }
 
+  /** Unterkante der Hitbox — im Lava-Level zeigt sie, ob Gauß in die Lava gefallen ist. */
+  get feetY(): number {
+    return this.rect.y + this.hitboxHeight / 2
+  }
+
+  /** Lässt Gauß nach reset() von oben ins Bild fallen. */
+  dropFrom(feetY: number): void {
+    this.rect.y = feetY - this.hitboxHeight / 2
+    this.state = 'jump'
+    this.syncSprite()
+    this.rememberExtent()
+  }
+
+  /** Gauß verschwindet durch eine Tür; reset() holt ihn zurück. */
+  enterDoor(duration: number): void {
+    this.scene.tweens.add({targets: this.sprite, x: this.sprite.x + 24, alpha: 0, scaleX: this.sprite.scaleX * 0.7, scaleY: this.sprite.scaleY * 0.85, duration})
+  }
+
   private startJump(): void {
+    this.airTime = 1
+    this.jumpBuffer = 0
     this.body.setVelocityY(-JUMP_SPEED)
     this.state = 'jump'
   }
@@ -301,6 +333,9 @@ export class Player {
     this.visualLagY = 0
     this.altitude = HECHT_GLIDE_ALTITUDE
     this.cooldown = 0
+    this.airTime = 0
+    this.jumpBuffer = 0
+    this.sprite.setAlpha(1)
     this.hitboxHeight = PLAYER_HEIGHT
     this.body.setSize(PLAYER_WIDTH, PLAYER_HEIGHT)
     this.rect.setPosition(x, this.standingY(x) - PLAYER_HEIGHT / 2)
@@ -425,6 +460,11 @@ export class Player {
       this.updateHecht(dt)
     } else if (this.state === 'jump' && this.isGrounded && this.body.velocity.y >= 0) {
       this.state = 'run'
+    }
+    if (!this.hechtEnabled) {
+      this.airTime = this.isGrounded ? 0 : this.airTime + dt
+      this.jumpBuffer -= dt
+      if (this.jumpBuffer > 0 && this.isGrounded && this.state === 'run') this.startJump()
     }
 
     // Sicherheitsnetz: die Unterkante der Hitbox liegt nie unter der Bodenoberfläche.

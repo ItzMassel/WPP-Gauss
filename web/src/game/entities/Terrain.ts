@@ -1,6 +1,18 @@
 import Phaser from 'phaser'
 import {BLOCK_SIZE} from '../data/physics'
-import {TERRAIN, TERRAIN_ROWS} from '../data/terrain'
+import {terrainFor, TERRAIN_ROWS} from '../data/terrain'
+import type {LevelDef} from '../data/levels'
+import {SHELF_WIDTH, type Platform} from '../data/platforms'
+
+/** Skalierung von regal.png (270 px breit) bzw. fenster.png. */
+const SHELF_SCALE = SHELF_WIDTH / 270
+const WINDOW_SCALE = 0.36
+/** Höhe der Fenstergrafik im Spiel. */
+const WINDOW_HEIGHT = 290 * WINDOW_SCALE
+/** Die Feuerfront folgt Gauß: so weit links vom Spielfeldrand aus gemessen (knapp hinter seinem Rücken), in px. */
+const FIRE_FRONT_X = 102
+/** Breite eines Flammenstreifens in px. */
+const FLAME_STEP = 9
 
 /** Anteil der grass.jpg-Textur (von oben), der den grünen Grasstreifen zeigt. */
 export const GRASS_CROP_RATIO = 160 / 639
@@ -37,6 +49,10 @@ export class Terrain {
   /** Erde-Stücke, die den Basis-Grasstreifen unter Hügeln verdecken. */
   private readonly patchPool: Phaser.GameObjects.Image[] = []
   private readonly grassStripHeight: number
+  private platforms: Platform[] = []
+  private readonly platformPool: Phaser.GameObjects.Image[] = []
+  /** Flammen und Ruß auf den Plattformen hinter Gauß. */
+  private fire?: Phaser.GameObjects.Graphics
   private readonly scene: Phaser.Scene
 
   constructor(scene: Phaser.Scene, {groundTopY, viewWidth, grassStripHeight}: TerrainOptions) {
@@ -47,18 +63,19 @@ export class Terrain {
     this.bakeTextures(grassStripHeight)
   }
 
-  /** Lädt das Gelände von Level `levelIndex` und setzt das Scrollen zurück an den Anfang. */
-  load(levelIndex: number): void {
+  /** Lädt das Gelände eines Levels und setzt das Scrollen zurück an den Anfang. */
+  load(level: LevelDef): void {
     const columns: number[] = []
-    for (const {col, row} of TERRAIN[levelIndex] ?? []) columns[col] = (columns[col] ?? 0) | (1 << row)
+    for (const {col, row} of terrainFor(level)) columns[col] = (columns[col] ?? 0) | (1 << row)
     this.columns = columns
+    this.platforms = level.platforms ?? []
     this.scroll = 0
     this.render()
   }
 
   /** Oberkante (y) der höchsten festen Fläche im Bereich [left, right], die auf oder unter `belowY` liegt. Sonst der Basisboden. */
   surfaceY(left: number, right: number, belowY = -Infinity): number {
-    let best = this.groundTopY
+    let best = this.platformY(left, right, belowY)
     const [first, last] = this.colRange(left, right)
     for (let col = first; col <= last; col++) {
       const mask = this.mask(col)
@@ -103,7 +120,18 @@ export class Terrain {
       while (run < TERRAIN_ROWS && mask & (1 << run)) run++
       height = Math.max(height, run)
     }
-    return this.groundTopY - height * BLOCK_SIZE
+    return Math.min(this.platformY(left, right), this.groundTopY - height * BLOCK_SIZE)
+  }
+
+  /** Höchste Plattform im Bereich, deren Standfläche auf oder unter `belowY` liegt. Sonst der Basisboden. */
+  private platformY(left: number, right: number, belowY = -Infinity): number {
+    let best = this.groundTopY
+    for (const platform of this.platforms) {
+      const x = platform.x - this.scroll
+      const top = this.groundTopY - platform.height
+      if (x < right - EPS && x + platform.width > left + EPS && top >= belowY) best = Math.min(best, top)
+    }
+    return best
   }
 
   /** True, wenn das Rechteck (Bildschirm-Koordinaten) einen Block überlappt. */
@@ -122,6 +150,7 @@ export class Terrain {
 
   /** Positioniert die Block-Sprites für die gerade sichtbaren Spalten. */
   render(): void {
+    this.renderPlatforms()
     const first = Math.floor(this.scroll / BLOCK_SIZE)
     const last = Math.floor((this.scroll + this.viewWidth) / BLOCK_SIZE)
     let used = 0
@@ -149,6 +178,60 @@ export class Terrain {
     }
     for (let i = used; i < this.pool.length; i++) this.pool[i].setVisible(false)
     for (let i = patches; i < this.patchPool.length; i++) this.patchPool[i].setVisible(false)
+  }
+
+  /** Regale (nebeneinander gestellt) und Fenster; ihre Oberkante ist die Standfläche. */
+  private renderPlatforms(): void {
+    let used = 0
+    for (const platform of this.platforms) {
+      const x = platform.x - this.scroll
+      if (x > this.viewWidth || x + platform.width < 0) continue
+      const shelf = platform.kind === 'shelf'
+      const count = shelf ? Math.round(platform.width / SHELF_WIDTH) : 1
+      for (let i = 0; i < count; i++) {
+        const sprite = (this.platformPool[used++] ??= this.scene.add.image(0, 0, 'room-shelf').setOrigin(0, 0).setDepth(-2))
+        sprite.setTexture(shelf ? 'room-shelf' : 'room-window').setScale(shelf ? SHELF_SCALE : WINDOW_SCALE)
+        sprite.setPosition(Math.round(x + i * SHELF_WIDTH), this.groundTopY - platform.height).setVisible(true)
+      }
+    }
+    for (let i = used; i < this.platformPool.length; i++) this.platformPool[i].setVisible(false)
+    this.renderFire()
+  }
+
+  /** Alles, woran Gauß vorbei ist, verkohlt und brennt — rein optisch, die Kollision bleibt gleich. */
+  private renderFire(): void {
+    if (!this.platforms.length && !this.fire) return
+    const fire = (this.fire ??= this.scene.add.graphics().setDepth(-1.4)) // über Regalen und Lava
+    fire.clear()
+    const time = this.scene.time.now / 90
+
+    for (const platform of this.platforms) {
+      const left = platform.x - this.scroll
+      const right = Math.min(left + platform.width, FIRE_FRONT_X)
+      if (right <= left || left + platform.width < 0) continue
+      const top = this.groundTopY - platform.height
+      const depth = platform.kind === 'window' ? Math.min(WINDOW_HEIGHT, platform.height) : platform.height
+
+      for (let x = left; x < right; x += FLAME_STEP) {
+        const width = Math.min(FLAME_STEP, right - x)
+        const age = FIRE_FRONT_X - x // je länger her, desto schwärzer
+        fire.fillStyle(0x140804, Math.min(0.8, 0.25 + age / 140))
+        fire.fillRect(x, top, width, depth)
+
+        // Flackern hängt an der Stelle im Level, damit die Flammen mit dem Regal mitwandern.
+        const phase = (x + this.scroll) * 0.37
+        const height = 14 + 9 * Math.sin(time + phase) + 5 * Math.sin(time * 1.7 + phase * 2.3)
+        for (const [color, scale, base] of [[0xe8431a, 1, top + 3], [0xff8c1a, 0.7, top + 3], [0xffd23f, 0.4, top + 3]] as const) {
+          const half = (FLAME_STEP * (0.4 + scale * 0.6)) / 1.2
+          const mid = x + width / 2
+          fire.fillStyle(color, 1)
+          fire.fillTriangle(mid - half, base, mid + half, base, mid + Math.sin(time + phase) * 3, base - height * scale)
+        }
+        // Glut, die am Regal hinunterleckt
+        fire.fillStyle(0xff6a1a, 0.85)
+        fire.fillRect(x + 2, top + depth * (0.35 + 0.3 * Math.abs(Math.sin(phase))), 3, 4 + 3 * Math.sin(time + phase))
+      }
+    }
   }
 
   private mask(col: number): number {

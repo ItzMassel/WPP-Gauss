@@ -13,7 +13,7 @@
 //           0  1  2  3  4
 
 import {BLOCK_SIZE, SCROLL_SPEED} from './physics'
-import {LEVEL_DURATION, LEVELS, mulberry32} from './levels'
+import {mulberry32, type LevelDef} from './levels'
 
 export interface Block {
   col: number
@@ -23,6 +23,8 @@ export interface Block {
 export interface TerrainContext {
   /** Welches der vier Level gerade erzeugt wird (0–3), z. B. für steigende Schwierigkeit. */
   levelIndex: number
+  /** Das Level mit seinen Hindernissen, Checkpoints und Vögeln. */
+  def: LevelDef
   /** Breite des Levels in Blöcken. */
   columns: number
   /** Maximale Höhe in Blöcken; Blöcke darüber würden aus dem Bild ragen. */
@@ -31,8 +33,6 @@ export interface TerrainContext {
   rng: () => number
 }
 
-/** Anzahl Blöcke, die ein komplettes Level breit ist. */
-export const LEVEL_COLUMNS = Math.ceil((LEVEL_DURATION * SCROLL_SPEED) / BLOCK_SIZE)
 /** Höhe des Spielfelds über dem Boden in Blöcken (Spielfeld ist 400 px hoch). */
 export const TERRAIN_ROWS = 10
 
@@ -132,7 +132,7 @@ function canyon(rimLeft: number, rimRight: number, maxRise: number, rng: Rng): n
  * Bergland: Zwischen den Hindernissen (die flachen Boden brauchen) wechseln sich Berge, Schluchten
  * und Flachstücke ab. Jedes Stück beginnt und endet auf Höhe 0, jede Stufe ist per Sprung schaffbar.
  */
-export function generateTerrain({levelIndex, columns, rows, rng}: TerrainContext): Block[] {
+export function generateTerrain({levelIndex, def, columns, rows, rng}: TerrainContext): Block[] {
   const level = Math.min(levelIndex, MAX_PEAK.length - 1)
   const maxRise = level === 0 ? 1 : 2
   const maxPeak = Math.min(MAX_PEAK[level], rows - 2)
@@ -145,12 +145,12 @@ export function generateTerrain({levelIndex, columns, rows, rng}: TerrainContext
   }
   reserve(0, START_FLAT - 1)
   reserve(columns - END_FLAT, columns - 1)
-  for (const event of LEVELS[levelIndex]?.events ?? []) {
+  for (const event of def.events) {
     const center = Math.round((event.t0 * SCROLL_SPEED + 120) / BLOCK_SIZE)
     if (event.kind === 'portal') reserve(center - PORTAL_ZONE, center + PORTAL_ZONE)
     else reserve(center - ZONE_BEFORE, center + ZONE_AFTER)
   }
-  for (const t of LEVELS[levelIndex]?.checkpoints ?? []) {
+  for (const t of def.checkpoints) {
     const center = Math.round((t * SCROLL_SPEED + 120) / BLOCK_SIZE)
     reserve(center - CHECKPOINT_BEFORE, center + CHECKPOINT_AFTER)
   }
@@ -188,7 +188,7 @@ export function generateTerrain({levelIndex, columns, rows, rng}: TerrainContext
 
   // Wo ein Vogel angreift, wird der ganze Berg eingeebnet. Erst nachträglich, damit der Rest der Karte
   // gleich bleibt; ein komplett entferntes Stück hinterlässt keine unüberwindbaren Kanten.
-  for (const t of LEVELS[levelIndex]?.birds ?? []) {
+  for (const t of def.birds) {
     const center = Math.round((t * SCROLL_SPEED + 120) / BLOCK_SIZE)
     let from = center - BIRD_ZONE_BEFORE
     let to = center + BIRD_ZONE_AFTER
@@ -208,18 +208,27 @@ export function blockToPixels(block: Block, groundTopY: number): {x: number; y: 
   return {x: block.col * BLOCK_SIZE, y: groundTopY - (block.row + 1) * BLOCK_SIZE}
 }
 
-/** Fertig erzeugtes Gelände pro Level (einmal beim Import, wie LEVELS). Doppelte und ungültige Blöcke werden entfernt. */
-export const TERRAIN: Block[][] = LEVELS.map((level, levelIndex) => {
-  const rng = mulberry32(level.index * 7919 + 17)
-  const raw = generateTerrain({levelIndex, columns: LEVEL_COLUMNS, rows: TERRAIN_ROWS, rng})
+const cache = new Map<LevelDef, Block[]>()
+
+/** Gelände eines Levels (einmal erzeugt, dann gemerkt). Doppelte und ungültige Blöcke werden entfernt. */
+export function terrainFor(def: LevelDef): Block[] {
+  if (def.platforms) return [] // Zimmer-Level: nur Plattformen, keine Blöcke
+  const cached = cache.get(def)
+  if (cached) return cached
+
+  const columns = Math.ceil((def.duration * SCROLL_SPEED) / BLOCK_SIZE)
+  const rng = mulberry32(def.index * 7919 + 17)
+  const raw = generateTerrain({levelIndex: def.index, def, columns, rows: TERRAIN_ROWS, rng})
 
   const seen = new Set<string>()
-  return raw.filter(({col, row}) => {
-    const valid = Number.isInteger(col) && Number.isInteger(row) && col >= 0 && col < LEVEL_COLUMNS && row >= 0 && row < TERRAIN_ROWS
+  const blocks = raw.filter(({col, row}) => {
+    const valid = Number.isInteger(col) && Number.isInteger(row) && col >= 0 && col < columns && row >= 0 && row < TERRAIN_ROWS
     if (!valid) return false
     const key = `${col},${row}`
     if (seen.has(key)) return false
     seen.add(key)
     return true
   })
-})
+  cache.set(def, blocks)
+  return blocks
+}
