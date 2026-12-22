@@ -1,5 +1,6 @@
 import express from 'express'
 import {config} from './config.js'
+import {parseImages} from './images.js'
 import {rateLimit} from './ratelimit.js'
 import {
   activeSessionCount, authSession, closeSession, createSession, loadSessions, sendMessage, sweep, viewOf,
@@ -9,7 +10,8 @@ import {timingSafeEqual} from 'node:crypto'
 const app = express()
 app.set('trust proxy', 1) // behind nginx
 app.disable('x-powered-by')
-app.use(express.json({limit: '8kb'}))
+// Only the two routes that accept pictures take a large body.
+const json = express.json({limit: '5mb'})
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '')
 const bearer = (req: express.Request) => str(req.headers.authorization).replace(/^Bearer /, '')
@@ -41,7 +43,7 @@ app.get('/config', (_req, res) => {
   res.json({enabled: config.enabled && config.accessCodes.length > 0, maxPromptChars: config.maxPromptChars})
 })
 
-app.post('/sessions', createLimit, (req, res) => {
+app.post('/sessions', createLimit, json, (req, res) => {
   if (!config.enabled || config.accessCodes.length === 0) {
     res.status(403).json({error: 'Der Website-Agent ist derzeit ausgeschaltet.'})
     return
@@ -55,6 +57,11 @@ app.post('/sessions', createLimit, (req, res) => {
     res.status(400).json({error: `Bitte beschreibe deinen Wunsch (höchstens ${config.maxPromptChars} Zeichen).`})
     return
   }
+  const images = parseImages(req.body?.images)
+  if ('error' in images) {
+    res.status(400).json(images)
+    return
+  }
   if (activeSessionCount() >= config.maxActiveSessions) {
     res.status(503).json({error: 'Es laufen gerade zu viele Sitzungen. Bitte versuche es später erneut.'})
     return
@@ -64,7 +71,7 @@ app.post('/sessions', createLimit, (req, res) => {
     return
   }
   const {session, token} = createSession(prompt)
-  sendMessage(session, prompt)
+  sendMessage(session, prompt, images)
   res.status(201).json({id: session.id, token})
 })
 
@@ -78,7 +85,7 @@ app.get('/sessions/:id', (req, res) => {
   res.json(viewOf(s, after))
 })
 
-app.post('/sessions/:id/messages', writeLimit, (req, res) => {
+app.post('/sessions/:id/messages', writeLimit, json, (req, res) => {
   const s = authSession(req.params.id, bearer(req))
   if (!s) {
     res.status(404).json({error: 'Sitzung nicht gefunden.'})
@@ -93,7 +100,12 @@ app.post('/sessions/:id/messages', writeLimit, (req, res) => {
     res.status(400).json({error: `Bitte gib eine Nachricht ein (höchstens ${config.maxPromptChars} Zeichen).`})
     return
   }
-  const err = sendMessage(s, prompt)
+  const images = parseImages(req.body?.images)
+  if ('error' in images) {
+    res.status(400).json(images)
+    return
+  }
+  const err = sendMessage(s, prompt, images)
   if (err) {
     res.status(409).json({error: err})
     return
@@ -118,6 +130,10 @@ app.delete('/sessions/:id', writeLimit, async (req, res) => {
 })
 
 app.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  if ((err as {type?: string}).type === 'entity.too.large') {
+    res.status(413).json({error: 'Die Bilder sind zu groß.'})
+    return
+  }
   console.error(err)
   res.status(500).json({error: 'Interner Fehler.'})
 })

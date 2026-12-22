@@ -36,6 +36,7 @@ server {
 
     # The agent can be used from inside a preview as well.
     location /agent-api/ {
+        client_max_body_size 6m;
         proxy_pass http://127.0.0.1:3020/;
         proxy_set_header Host \$host;
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
