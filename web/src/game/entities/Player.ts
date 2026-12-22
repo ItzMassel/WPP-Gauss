@@ -1,5 +1,6 @@
 import Phaser from 'phaser'
 import {
+  FEATHER_JUMP_MULTIPLIER,
   GRAVITY_Y,
   HECHT_GLIDE_ALTITUDE,
   HECHT_COOLDOWN,
@@ -92,6 +93,8 @@ export class Player {
   private speedLineTimer = 0
   /** Restliche Ladezeit der Ausdauer in Sekunden; erst bei 0 ist der Hecht wieder möglich. */
   private cooldown = 0
+  /** Restzeit des Feder-Power-ups in Sekunden. */
+  private highJumpTime = 0
 
   /**
    * `getGroundHazards` liefert die Bodenhindernisse (Spikes), über die Gauß hechten darf.
@@ -235,8 +238,18 @@ export class Player {
     this.state = 'jump'
   }
 
+  /** Feder eingesammelt: Gauß springt für `seconds` Sekunden höher. */
+  grantHighJump(seconds: number): void {
+    this.highJumpTime = seconds
+  }
+
+  /** Restliche Sekunden des Feder-Power-ups (0 = nicht aktiv). */
+  get highJumpRemaining(): number {
+    return this.highJumpTime
+  }
+
   private startJump(): void {
-    this.body.setVelocityY(-JUMP_SPEED)
+    this.body.setVelocityY(-JUMP_SPEED * (this.highJumpTime > 0 ? FEATHER_JUMP_MULTIPLIER : 1))
     this.state = 'jump'
   }
 
@@ -301,6 +314,7 @@ export class Player {
     this.visualLagY = 0
     this.altitude = HECHT_GLIDE_ALTITUDE
     this.cooldown = 0
+    this.highJumpTime = 0
     this.hitboxHeight = PLAYER_HEIGHT
     this.body.setSize(PLAYER_WIDTH, PLAYER_HEIGHT)
     this.rect.setPosition(x, this.standingY(x) - PLAYER_HEIGHT / 2)
@@ -420,6 +434,7 @@ export class Player {
   update(deltaSeconds: number): void {
     const dt = Math.min(deltaSeconds, MAX_DT)
     this.cooldown = Math.max(0, this.cooldown - dt)
+    this.highJumpTime = Math.max(0, this.highJumpTime - dt)
 
     if (this.state === 'hecht') {
       this.updateHecht(dt)
