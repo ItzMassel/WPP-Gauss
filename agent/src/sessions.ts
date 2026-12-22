@@ -5,6 +5,7 @@ import {runClaude} from './claude.js'
 import {config, previewUrl} from './config.js'
 import {branchFor, commitAll, createWorktree, push, removeWorktree, sanitizeChanges, worktreeFor} from './git.js'
 import * as github from './github.js'
+import {imageNote, saveImages, unusedUploads, type Upload} from './images.js'
 import {buildWeb, publishPreview, removePreview} from './preview.js'
 import {redact, Semaphore} from './util.js'
 
@@ -124,16 +125,16 @@ export function viewOf(s: Session, after: number) {
 }
 
 /** Queues a visitor message. Returns an error string if it can't be accepted. */
-export function sendMessage(s: Session, prompt: string): string | null {
+export function sendMessage(s: Session, prompt: string, images: Upload[] = []): string | null {
   if (s.status === 'closed') return 'Diese Sitzung ist beendet.'
   if (s.status !== 'idle') return 'Der Agent arbeitet noch. Bitte warte, bis er fertig ist.'
   if (s.messageCount >= config.maxMessagesPerSession) return 'Das Nachrichtenlimit dieser Sitzung ist erreicht.'
   s.messageCount++
   s.lastActiveAt = Date.now()
   s.status = 'working'
-  emit(s, 'user', prompt)
+  emit(s, 'user', images.length ? `${prompt}\n📎 ${images.length} Bild(er)` : prompt)
   void save()
-  void processTurn(s, prompt).catch((err) => {
+  void processTurn(s, prompt, images).catch((err) => {
     emit(s, 'error', `Interner Fehler: ${err instanceof Error ? err.message : String(err)}`)
     s.status = 'idle'
     void save()
@@ -171,7 +172,7 @@ async function openPullRequest(s: Session, worktree: string): Promise<void> {
   if (!config.dryRun) await github.updatePullBody(s.prNumber, prBody(s)).catch(() => {})
 }
 
-async function processTurn(s: Session, prompt: string): Promise<void> {
+async function processTurn(s: Session, prompt: string, images: Upload[]): Promise<void> {
   const worktree = worktreeFor(s.id)
   let nextPrompt = prompt
 
@@ -195,6 +196,8 @@ async function processTurn(s: Session, prompt: string): Promise<void> {
     // A failed first turn may have left a half-created Claude session behind: start over with a fresh id.
     if (!s.started) s.claudeSessionId = crypto.randomUUID()
 
+    if (attempt === 0 && images.length) nextPrompt += imageNote(await saveImages(worktree, images))
+
     const release = await claudeSlots.acquire()
     let outcome
     try {
@@ -216,7 +219,8 @@ async function processTurn(s: Session, prompt: string): Promise<void> {
 
     const {kept, reverted} = await sanitizeChanges(worktree)
     if (reverted.length) emit(s, 'status', `Änderungen außerhalb der erlaubten Ordner wurden verworfen (${reverted.length}).`)
-    if (kept.length === 0) {
+    const unused = await unusedUploads(worktree, kept)
+    if (kept.length === unused.length) {
       emit(s, 'status', 'Es gab keine Änderungen am Code.')
       break
     }
@@ -238,7 +242,7 @@ async function processTurn(s: Session, prompt: string): Promise<void> {
       break
     }
 
-    await commitAll(worktree, `Agent: ${prompt.replace(/\s+/g, ' ').slice(0, 60)}`)
+    await commitAll(worktree, `Agent: ${prompt.replace(/\s+/g, ' ').slice(0, 60)}`, false, unused)
     await push(worktree, branchFor(s.id))
     s.changed = true
     await publishPreview(worktree, s.prNumber!)

@@ -62,13 +62,16 @@ async function call<T>(path: string, init?: RequestInit & {token?: string}): Pro
 export const fetchEnabled = () =>
   call<{enabled: boolean; maxPromptChars: number}>('/config').then((c) => c.enabled, () => false)
 
-export const startSession = (code: string, prompt: string) =>
-  call<{id: string; token: string}>('/sessions', {method: 'POST', body: JSON.stringify({code, prompt})})
+/** Data URLs to the bare base64 the API expects. */
+const base64 = (images: string[]) => images.map((url) => url.slice(url.indexOf(',') + 1))
+
+export const startSession = (code: string, prompt: string, images: string[]) =>
+  call<{id: string; token: string}>('/sessions', {method: 'POST', body: JSON.stringify({code, prompt, images: base64(images)})})
 
 export const fetchSession = (s: StoredSession, after: number) =>
   call<AgentView>(`/sessions/${s.id}?after=${after}`, {token: s.token})
 
-export const sendAgentMessage = (s: StoredSession, prompt: string) =>
-  call<{ok: true}>(`/sessions/${s.id}/messages`, {method: 'POST', body: JSON.stringify({prompt}), token: s.token})
+export const sendAgentMessage = (s: StoredSession, prompt: string, images: string[]) =>
+  call<{ok: true}>(`/sessions/${s.id}/messages`, {method: 'POST', body: JSON.stringify({prompt, images: base64(images)}), token: s.token})
 
 export const endSession = (s: StoredSession) => call<{ok: true}>(`/sessions/${s.id}`, {method: 'DELETE', token: s.token})

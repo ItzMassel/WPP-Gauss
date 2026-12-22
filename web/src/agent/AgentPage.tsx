@@ -4,6 +4,7 @@ import {
   endSession, fetchSession, loadCode, loadStored, sendAgentMessage, startSession, store, storeCode,
   type AgentEvent, type AgentView, type StoredSession,
 } from './api'
+import ImagePicker from './ImagePicker'
 
 const STATUS_LABEL: Record<AgentView['status'], string> = {
   idle: 'Bereit',
@@ -45,6 +46,7 @@ export default function AgentPage() {
   const [events, setEvents] = useState<Record<string, AgentEvent[]>>({})
   const [code, setCode] = useState(loadCode)
   const [text, setText] = useState('')
+  const [images, setImages] = useState<string[]>([])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const seen = useRef<Record<string, number>>({})
@@ -105,7 +107,7 @@ export default function AgentPage() {
     setBusy(true)
     setError('')
     try {
-      const {id, token} = await startSession(code.trim(), text.trim())
+      const {id, token} = await startSession(code.trim(), text.trim(), images)
       storeCode(code.trim())
       const next = [{id, token, title: text.trim().slice(0, 80)}, ...sessionsRef.current]
       store(next)
@@ -113,6 +115,7 @@ export default function AgentPage() {
       setSessions(next)
       setSelected(id)
       setText('')
+      setImages([])
     } catch (err) {
       setError((err as Error).message)
     } finally {
@@ -125,8 +128,9 @@ export default function AgentPage() {
     setBusy(true)
     setError('')
     try {
-      await sendAgentMessage(current, text.trim())
+      await sendAgentMessage(current, text.trim(), images)
       setText('')
+      setImages([])
       setViews((old) => (old[current.id] ? {...old, [current.id]: {...old[current.id], status: 'working'}} : old))
     } catch (err) {
       setError((err as Error).message)
@@ -146,6 +150,7 @@ export default function AgentPage() {
     setSelected(id)
     setError('')
     setText('')
+    setImages([])
   }
 
   return (
@@ -212,6 +217,7 @@ export default function AgentPage() {
                 placeholder="z. B. Mach den Hero-Titel auf der Startseite größer und füge einen Untertitel hinzu."
                 style={{...field, resize: 'vertical', marginBottom: '1rem'}}
               />
+              <ImagePicker images={images} onChange={setImages} disabled={busy} />
               <button className="btn-primary" disabled={busy || !code.trim() || !text.trim()} onClick={start}>
                 {busy ? 'Starte …' : 'Sitzung starten'}
               </button>
@@ -256,6 +262,7 @@ export default function AgentPage() {
                     disabled={working}
                     style={{...field, resize: 'vertical', marginBottom: '0.75rem'}}
                   />
+                  <ImagePicker images={images} onChange={setImages} disabled={busy || working} />
                   <button className="btn-primary" disabled={busy || working || !text.trim()} onClick={send}>
                     Senden
                   </button>

@@ -23,6 +23,8 @@ Previews use the **real Gauß API** (same as production); changes to `server/` a
 
 - `AGENT_ENABLED=false` switches everything off (button disappears, API refuses). Access needs a code from `AGENT_ACCESS_CODES`.
 - Limits: sessions per IP/day, active sessions, messages per session, concurrent Claude runs, 2000 characters per message.
+- Visitors can attach up to 3 pictures (PNG/JPG/GIF/WebP, 1 MB each, shrunk in the browser) per message. They land in
+  `web/public/uploads/`; only pictures a page refers to are committed.
 - Claude gets **only** `Read, Edit, Write, Glob, Grep` (no shell, no web), no memory (`CLAUDE_CODE_DISABLE_AUTO_MEMORY`,
   `--setting-sources project`), and a scrubbed environment (no GitHub token, no service secrets).
 - After every turn changes outside `web/src`, `web/public`, `web/index.html` (and anything in `web/src/agent`) are **reverted**;

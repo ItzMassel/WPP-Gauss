@@ -80,8 +80,9 @@ export async function sanitizeChanges(dir: string): Promise<{kept: string[]; rev
   return {kept, reverted}
 }
 
-export async function commitAll(dir: string, message: string, allowEmpty = false): Promise<boolean> {
+export async function commitAll(dir: string, message: string, allowEmpty = false, exclude: string[] = []): Promise<boolean> {
   await git(dir, ['add', '-A'])
+  if (exclude.length) await git(dir, ['reset', '-q', '--', ...exclude])
   const staged = await run('git', ['diff', '--cached', '--quiet'], {cwd: dir, env: gitEnv()})
   if (staged.code === 0 && !allowEmpty) return false
   await git(dir, [
