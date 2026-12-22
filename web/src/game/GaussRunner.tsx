@@ -9,6 +9,8 @@ import {
   EVT_ANSWER,
   EVT_LEVEL,
   EVT_HP,
+  REG_QUICK,
+  REG_START_LEVEL,
   type LevelBanner,
 } from './scenes/GameScene'
 import {LEVELS} from './data/levels'
@@ -17,6 +19,8 @@ import type {MathQuestion} from './data/questions'
 
 /** Gauß-Punkte pro richtig gelöstem Portal. */
 const POINTS_PER_PORTAL = 5
+/** Merkt sich im Browser, ob zuletzt die Schnell-Version gewählt war. */
+const QUICK_STORAGE_KEY = 'gauss-runner-quick'
 
 export default function GaussRunner() {
   const containerRef = useRef<HTMLDivElement>(null)
@@ -28,6 +32,9 @@ export default function GaussRunner() {
   const [level, setLevel] = useState<LevelBanner | null>(null)
   const [showBanner, setShowBanner] = useState(false)
   const [hp, setHp] = useState(MAX_HP)
+  const [quick, setQuick] = useState(() => localStorage.getItem(QUICK_STORAGE_KEY) === '1')
+  /** Level, mit dem das nächste Spiel startet (nach dem Umschalten: das aktuelle). */
+  const startLevelRef = useRef<number | undefined>(undefined)
 
   useEffect(() => {
     if (!containerRef.current || gameRef.current) return
@@ -44,6 +51,12 @@ export default function GaussRunner() {
         arcade: {gravity: {x: 0, y: 0}, debug: false},
       },
       scene: [GameScene],
+      callbacks: {
+        preBoot: (booting) => {
+          booting.registry.set(REG_QUICK, quick)
+          booting.registry.set(REG_START_LEVEL, startLevelRef.current)
+        },
+      },
     })
     gameRef.current = game
     ;(window as any).__game = game // TEMP-DEBUG
@@ -69,7 +82,16 @@ export default function GaussRunner() {
       game.destroy(true)
       gameRef.current = null
     }
-  }, [])
+  }, [quick])
+
+  /** Umschalten startet das aktuelle Level in der anderen Länge neu. */
+  function toggleQuick(): void {
+    startLevelRef.current = level?.index
+    localStorage.setItem(QUICK_STORAGE_KEY, quick ? '0' : '1')
+    setQuestion(null)
+    setShowBanner(false)
+    setQuick(!quick)
+  }
 
   function submitAnswer(): void {
     if (!question) return
@@ -97,7 +119,11 @@ export default function GaussRunner() {
           color: 'var(--color-textMuted)',
         }}
       >
-        <span>Leertaste / Tippen zum Springen · nochmal für Hecht</span>
+        <span>
+          {level && LEVELS[level.index].platforms
+            ? 'Springe von Regal zu Fenster · Der Boden ist Lava!'
+            : 'Leertaste / Tippen zum Springen · nochmal für Hecht'}
+        </span>
         <span style={{display: 'flex', gap: '0.3rem'}}>
           {Array.from({length: MAX_HP}).map((_, i) => (
             <span key={i} style={{color: i < hp ? '#c0392b' : 'var(--color-border)', fontSize: '0.9rem'}}>
@@ -111,6 +137,33 @@ export default function GaussRunner() {
           </span>
         )}
       </div>
+
+      <label
+        style={{
+          display: 'flex',
+          justifyContent: 'flex-end',
+          alignItems: 'center',
+          gap: '0.5rem',
+          marginBottom: '0.5rem',
+          fontSize: '0.7rem',
+          letterSpacing: '0.14em',
+          textTransform: 'uppercase',
+          color: quick ? 'var(--color-accent)' : 'var(--color-textMuted)',
+          cursor: 'pointer',
+        }}
+      >
+        Schnell-Version (⅓ so lang)
+        <input
+          type="checkbox"
+          role="switch"
+          checked={quick}
+          onChange={(e) => {
+            e.target.blur() // sonst schaltet die Leertaste beim Springen wieder um
+            toggleQuick()
+          }}
+          style={{accentColor: 'var(--color-accent)', cursor: 'pointer'}}
+        />
+      </label>
 
       <div
         ref={containerRef}

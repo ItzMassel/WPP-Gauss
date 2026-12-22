@@ -4,10 +4,11 @@ import {Portal} from '../entities/Portal'
 import {Obstacle} from '../entities/Obstacle'
 import {Checkpoint} from '../entities/Checkpoint'
 import {Bird} from '../entities/Bird'
+import {createDoor, createHouse} from '../entities/House'
 import {GRASS_CROP_RATIO, Terrain} from '../entities/Terrain'
 import colors from '../../theme/colors'
 import {randomQuestion, type MathQuestion} from '../data/questions'
-import {LEVELS, LEVEL_DURATION, type LevelEvent} from '../data/levels'
+import {LEVELS, QUICK_LEVELS, type LevelDef, type LevelEvent} from '../data/levels'
 import {BIRD_OWN_SPEED, HECHT_BOOST_DECAY, HECHT_SPEED_BOOST, KNOCKBACK_DISTANCE, MAX_HP, SCROLL_SPEED, SPEED_ACCEL} from '../data/physics'
 
 export const GAME_WIDTH = 800
@@ -32,12 +33,29 @@ const BIRD_LEAD = (SPAWN_X - PLAYER_X) / (SCROLL_SPEED + BIRD_OWN_SPEED)
 const BACKGROUND_ORDER = [1, 3, 2, 3]
 /** Hintergrund scrollt langsamer als die Welt (Parallax-Effekt). */
 const BACKGROUND_PARALLAX = 0.25
+/** Höhe des Zimmerbilds, auf die wand.png und die Lava skaliert werden. */
+const ROOM_SCALE = GAME_HEIGHT / 810
+const LAVA_SCALE = GROUND_HEIGHT / 200
+const LAVA_FRAME_MS = 220
+/** So lange vor der Haustür sind Eingaben gesperrt, damit Gauß sicher am Boden ankommt, in Sekunden. */
+const HOUSE_INPUT_LOCK = 0.7
+/** Dauer von Aus- und Einblenden beim Levelwechsel, in ms. */
+const FADE_MS = 600
+/** Nach einem Sturz in die Lava fällt Gauß von dieser Höhe wieder ins Bild ... */
+const DROP_FEET_Y = 70
+/** ... landet so weit hinter der linken Kante des Regals ... */
+const DROP_EDGE_OFFSET = 10
+/** ... und die Welt steht noch so lange still, bevor es weitergeht, in Sekunden. */
+const DROP_PAUSE = 0.7
 
 /** Position/Größe der Ausdauer-Leiste (Hecht-Ladezeit) oben links im Spielfeld. */
 const STAMINA_X = 16
 const STAMINA_Y = 28
 const STAMINA_WIDTH = 140
 const STAMINA_HEIGHT = 10
+/** Fortschrittsanzeige oben rechts: wie weit man im Level ist. */
+const PROGRESS_WIDTH = 200
+const PROGRESS_X = GAME_WIDTH - PROGRESS_WIDTH - 16
 
 const themeColor = (hex: string): number => Phaser.Display.Color.HexStringToColor(hex).color
 
@@ -45,6 +63,8 @@ export const EVT_QUESTION = 'gauss-runner:question'
 export const EVT_ANSWER = 'gauss-runner:answer'
 export const EVT_LEVEL = 'gauss-runner:level'
 export const EVT_HP = 'gauss-runner:hp'
+export const REG_QUICK = 'gauss-runner:quick'
+export const REG_START_LEVEL = 'gauss-runner:start-level'
 
 export interface LevelBanner {
   index: number
@@ -68,6 +88,8 @@ export class GameScene extends Phaser.Scene {
   private activePortal: Portal | null = null
 
   private levelIndex = 0
+  /** Normale oder Schnell-Version, je nach Umschalter. */
+  private levels: LevelDef[] = LEVELS
   private levelElapsed = 0
   private eventPointer = 0
   private checkpoints: Checkpoint[] = []
@@ -75,6 +97,13 @@ export class GameScene extends Phaser.Scene {
   private reachedCheckpoints = 0
 
   private background!: Phaser.GameObjects.TileSprite
+  private room!: Phaser.GameObjects.TileSprite
+  private lava!: Phaser.GameObjects.TileSprite
+  private house?: Phaser.GameObjects.Graphics
+  private entryDoor?: Phaser.GameObjects.Graphics
+  private transitioning = false
+  /** Restliche Standzeit nach einem Sturz; null, solange normal gespielt wird. */
+  private dropWait: number | null = null
   private groundScroll?: {
     grass: Phaser.GameObjects.TileSprite
     dirt: Phaser.GameObjects.TileSprite
@@ -94,6 +123,8 @@ export class GameScene extends Phaser.Scene {
   private staminaBar!: Phaser.GameObjects.Graphics
   private staminaLabel!: Phaser.GameObjects.Text
   private staminaReady = true
+  private progressBar!: Phaser.GameObjects.Graphics
+  private progressLabel!: Phaser.GameObjects.Text
 
   constructor() {
     super('GameScene')
@@ -106,12 +137,28 @@ export class GameScene extends Phaser.Scene {
     this.load.image('plant', 'plant.png')
     this.load.image('spike', 'spike.png')
     this.load.image('gauss-npc', 'gauss-npc.png')
+    this.load.image('room-wall', 'room/wand.png')
+    this.load.image('room-shelf', 'room/regal.png')
+    this.load.image('room-window', 'room/fenster.png')
+    for (let i = 1; i <= 3; i++) this.load.image(`lava-${i}`, `room/lava-${i}.png`)
     Bird.preload(this)
     for (let i = 1; i <= 5; i++) this.load.image(`player-${i}`, `player/${i}.png`)
   }
 
+  private get isLavaLevel(): boolean {
+    return Boolean(this.levels[this.levelIndex].platforms)
+  }
+
   create(): void {
-    this.cameras.main.setBackgroundColor(LEVELS[0].background)
+    // Umschalter "Schnell": GaussRunner legt Version und Startlevel in der Registry ab.
+    this.levels = this.registry.get(REG_QUICK) ? QUICK_LEVELS : LEVELS
+    this.levelIndex = this.registry.get(REG_START_LEVEL) ?? 0
+    // Nur beim Entwickeln: /spiel?level=2 startet direkt in diesem Level.
+    if (import.meta.env.DEV && this.registry.get(REG_START_LEVEL) === undefined) {
+      const wanted = Number(new URLSearchParams(window.location.search).get('level'))
+      if (this.levels[wanted - 1]) this.levelIndex = wanted - 1
+    }
+    this.cameras.main.setBackgroundColor(this.levels[this.levelIndex].background)
     this.createBackground()
 
     // Boden: dünner Grasstreifen oben (nur der grüne Teil der grass.jpg-Textur),
@@ -141,7 +188,7 @@ export class GameScene extends Phaser.Scene {
 
     // Gelände aus generateTerrain() (data/terrain.ts): Blöcke auf dem Basisboden, scrollen mit der Welt.
     this.terrain = new Terrain(this, {groundTopY: GROUND_TOP_Y, viewWidth: GAME_WIDTH, grassStripHeight: GRASS_STRIP_HEIGHT})
-    this.terrain.load(this.levelIndex)
+    this.terrain.load(this.levels[this.levelIndex])
     this.createCheckpoints()
 
     this.player = new Player(
@@ -165,6 +212,18 @@ export class GameScene extends Phaser.Scene {
       .text(STAMINA_X, STAMINA_Y - 14, 'HECHT · BEREIT', {fontFamily: 'Georgia, serif', fontSize: '10px', color: colors.accent})
       .setDepth(100)
     this.drawStamina()
+    this.progressBar = this.add.graphics().setDepth(100)
+    this.progressLabel = this.add
+      .text(PROGRESS_X, STAMINA_Y - 16, '', {
+        fontFamily: 'Georgia, serif',
+        fontSize: '10px',
+        color: colors.accent,
+        backgroundColor: colors.background,
+        padding: {x: 3, y: 1},
+      })
+      .setDepth(100)
+    this.drawProgress()
+    this.applyLevelLook()
 
     // Gehaltene Leertaste sendet Wiederholungs-Events — die würden sonst sofort den Hecht auslösen.
     this.input.keyboard?.on('keydown-SPACE', (event: KeyboardEvent) => {
@@ -184,6 +243,10 @@ export class GameScene extends Phaser.Scene {
    * Streifen zusammen, der als TileSprite endlos wiederholt wird.
    */
   private createBackground(): void {
+    this.room = this.add.tileSprite(GAME_WIDTH / 2, GAME_HEIGHT / 2, GAME_WIDTH, GAME_HEIGHT, 'room-wall')
+    this.room.setTileScale(ROOM_SCALE, ROOM_SCALE).setDepth(-10)
+    this.lava = this.add.tileSprite(GAME_WIDTH / 2, GROUND_TOP_Y + GROUND_HEIGHT / 2, GAME_WIDTH, GROUND_HEIGHT, 'lava-1')
+    this.lava.setTileScale(LAVA_SCALE, LAVA_SCALE).setDepth(-1.5) // verdeckt den Fuß der Regale
     const images = BACKGROUND_ORDER.map((n) => this.textures.get(`background-${n}`).getSourceImage() as HTMLImageElement)
     const widths = images.map((image) => Math.round((image.width * GAME_HEIGHT) / image.height))
     const stripWidth = widths.reduce((a, b) => a + b, 0)
@@ -204,8 +267,69 @@ export class GameScene extends Phaser.Scene {
     this.background.setDepth(-10) // hinter Pflanzen und Boden
   }
 
+  /** Schaltet zwischen draußen (Himmel, Grasboden) und dem Studierzimmer (Wand, Lava) um. */
+  private applyLevelLook(): void {
+    const lava = this.isLavaLevel
+    this.background.setVisible(!lava)
+    this.groundScroll?.grass.setVisible(!lava)
+    this.groundScroll?.dirt.setVisible(!lava)
+    this.room.setVisible(lava)
+    this.lava.setVisible(lava)
+    this.player.hechtEnabled = !lava
+    this.staminaBar.setVisible(!lava)
+    this.staminaLabel.setVisible(!lava)
+    this.entryDoor?.destroy()
+    this.entryDoor = lava ? createDoor(this, this.terrain.groundY(PLAYER_X - 1, PLAYER_X + 1)) : undefined
+    this.updateScenery()
+  }
+
+  /** Scrollt Wand, Lava, Eingangstür und das Haus am Ende von Level 1. */
+  private updateScenery(): void {
+    const scroll = this.terrain.scroll
+    if (this.isLavaLevel) {
+      this.room.tilePositionX = scroll / ROOM_SCALE
+      this.lava.tilePositionX = scroll / LAVA_SCALE
+      this.lava.setTexture(`lava-${1 + (Math.floor(this.time.now / LAVA_FRAME_MS) % 3)}`)
+      this.entryDoor?.setX(PLAYER_X - scroll)
+    }
+
+    const doorX = PLAYER_X + (this.levels[this.levelIndex].duration - this.levelElapsed) * SCROLL_SPEED
+    if (this.leadsIntoHouse && doorX < GAME_WIDTH + 140) {
+      this.house ??= createHouse(this, GROUND_TOP_Y)
+      this.house.setX(doorX)
+    } else {
+      this.house?.destroy()
+      this.house = undefined
+    }
+  }
+
+  /** True im Level direkt vor dem Zimmer: es endet an einer Haustür. */
+  private get leadsIntoHouse(): boolean {
+    return !this.isLavaLevel && Boolean(this.levels[this.levelIndex + 1]?.platforms)
+  }
+
+  /** Gauß läuft durch die Tür bzw. das Level endet: ausblenden, nächstes Level aufbauen, einblenden. */
+  private finishLevel(): void {
+    this.transitioning = true
+    const camera = this.cameras.main
+    if (this.leadsIntoHouse) {
+      this.player.enterDoor(FADE_MS * 0.7)
+      camera.pan(PLAYER_X + 20, GROUND_TOP_Y - 60, FADE_MS, 'Sine.easeIn')
+      camera.zoomTo(2.4, FADE_MS, 'Sine.easeIn')
+    }
+    camera.fadeOut(FADE_MS, 28, 13, 8)
+    camera.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => {
+      camera.setZoom(1)
+      camera.centerOn(GAME_WIDTH / 2, GAME_HEIGHT / 2)
+      this.advanceLevel()
+      camera.fadeIn(FADE_MS, 28, 13, 8)
+      camera.once(Phaser.Cameras.Scene2D.Events.FADE_IN_COMPLETE, () => (this.transitioning = false))
+    })
+  }
+
   private onJumpInput(): void {
-    if (this.paused) return
+    if (this.paused || this.transitioning || this.dropWait !== null) return
+    if (this.leadsIntoHouse && this.levelElapsed > this.levels[this.levelIndex].duration - HOUSE_INPUT_LOCK) return
     this.player.jump()
   }
 
@@ -230,8 +354,25 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  /** Balken mit Prozentzahl; die Striche darin sind die Checkpoints. */
+  private drawProgress(): void {
+    const value = Phaser.Math.Clamp(this.levelElapsed / this.levels[this.levelIndex].duration, 0, 1)
+    const bar = this.progressBar
+
+    bar.clear()
+    bar.fillStyle(themeColor(colors.background), 0.75)
+    bar.fillRect(PROGRESS_X, STAMINA_Y, PROGRESS_WIDTH, STAMINA_HEIGHT)
+    bar.fillStyle(themeColor(colors.accent), 1)
+    bar.fillRect(PROGRESS_X + 1, STAMINA_Y + 1, (PROGRESS_WIDTH - 2) * value, STAMINA_HEIGHT - 2)
+    bar.fillStyle(themeColor(colors.text), 1)
+    for (const t of this.levels[this.levelIndex].checkpoints) {
+      bar.fillRect(PROGRESS_X + (PROGRESS_WIDTH * t) / this.levels[this.levelIndex].duration, STAMINA_Y - 2, 2, STAMINA_HEIGHT + 4)
+    }
+    this.progressLabel.setText(`FORTSCHRITT · ${Math.floor(value * 100)} %`)
+  }
+
   private announceLevel(reason: LevelBanner['reason']): void {
-    const level = LEVELS[this.levelIndex]
+    const level = this.levels[this.levelIndex]
     const banner: LevelBanner = {
       index: this.levelIndex,
       name: level.name,
@@ -246,8 +387,13 @@ export class GameScene extends Phaser.Scene {
   /** Stellt die Flaggen des aktuellen Levels auf die Map; bereits erreichte sind golden. */
   private createCheckpoints(): void {
     for (const checkpoint of this.checkpoints) checkpoint.destroy()
-    this.checkpoints = LEVELS[this.levelIndex].checkpoints.map(
-      (t) => new Checkpoint(this, t * SCROLL_SPEED, PLAYER_X, GROUND_TOP_Y),
+    this.checkpoints = this.levels[this.levelIndex].checkpoints.map(
+      (t) => {
+        // Im Zimmer steht die Flagge auf dem Regal, draußen auf dem Boden.
+        const x = PLAYER_X + t * SCROLL_SPEED - this.terrain.scroll
+        const floorY = this.isLavaLevel ? this.terrain.groundY(x - 1, x + 1) : GROUND_TOP_Y
+        return new Checkpoint(this, t * SCROLL_SPEED, PLAYER_X, floorY)
+      },
     )
     this.checkpoints.slice(0, this.reachedCheckpoints).forEach((checkpoint) => checkpoint.activate())
     this.updateCheckpoints()
@@ -261,6 +407,9 @@ export class GameScene extends Phaser.Scene {
     if (next && this.terrain.scroll >= next.distance) {
       next.activate()
       this.reachedCheckpoints++
+      // Jeder Checkpoint füllt die Herzen wieder auf.
+      this.hp = MAX_HP
+      this.game.events.emit(EVT_HP, this.hp)
       this.announceLevel('checkpoint')
     }
   }
@@ -324,7 +473,7 @@ export class GameScene extends Phaser.Scene {
 
   /** Lässt neue Vögel starten und setzt alle an die Position, die zur Levelzeit gehört. */
   private updateBirds(): void {
-    const {birds} = LEVELS[this.levelIndex]
+    const {birds} = this.levels[this.levelIndex]
     while (this.birdPointer < birds.length && birds[this.birdPointer] - BIRD_LEAD <= this.levelElapsed) {
       const bird = new Bird(this, birds[this.birdPointer++], PLAYER_X, GROUND_TOP_Y)
       this.birds.push(bird)
@@ -361,6 +510,37 @@ export class GameScene extends Phaser.Scene {
     this.birds = []
   }
 
+  /** Sturz in die Lava: kostet ein Herz. Erst ohne Herzen geht es zurück zum Checkpoint. */
+  private fallIntoLava(): void {
+    this.hp -= 1
+    this.game.events.emit(EVT_HP, this.hp)
+    if (this.hp <= 0) {
+      this.die()
+      return
+    }
+    this.cameras.main.shake(160, 0.015)
+    this.cameras.main.flash(120, 176, 71, 58)
+    this.dropBackIn()
+  }
+
+  /** Setzt Gauß auf das verfehlte (bzw. nächste) Regal oder Fenster und lässt ihn von oben darauf fallen. */
+  private dropBackIn(): void {
+    const playerAt = this.terrain.scroll + PLAYER_X
+    const platform = this.levels[this.levelIndex].platforms?.find((p) => p.x + p.width > playerAt)
+    if (!platform) return
+
+    for (const portal of this.portals) portal.destroy()
+    this.portals = []
+    this.hechtBoost = 0
+    this.worldSpeed = SCROLL_SPEED
+    this.rewindTo((platform.x - PLAYER_X + DROP_EDGE_OFFSET) / SCROLL_SPEED)
+    for (const portal of this.portals) portal.body.setVelocityX(0)
+    this.player.reset(PLAYER_X)
+    this.player.dropFrom(DROP_FEET_Y)
+    this.updateScenery()
+    this.dropWait = DROP_PAUSE
+  }
+
   private die(): void {
     this.paused = true
     this.physics.pause()
@@ -379,6 +559,7 @@ export class GameScene extends Phaser.Scene {
     for (const plant of this.plants) plant.destroy()
     this.plants = []
     this.clearBirds()
+    this.dropWait = null
 
     this.worldSpeed = SCROLL_SPEED
     this.hechtBoost = 0
@@ -386,9 +567,11 @@ export class GameScene extends Phaser.Scene {
     this.hp = MAX_HP
     this.game.events.emit(EVT_HP, this.hp)
 
-    this.terrain.load(this.levelIndex)
-    this.rewindTo(LEVELS[this.levelIndex].checkpoints[this.reachedCheckpoints - 1] ?? 0)
+    this.terrain.load(this.levels[this.levelIndex])
+    this.rewindTo(this.levels[this.levelIndex].checkpoints[this.reachedCheckpoints - 1] ?? 0)
     this.player.reset(PLAYER_X)
+    this.updateScenery()
+    this.drawProgress()
 
     this.physics.resume()
     this.paused = false
@@ -397,13 +580,13 @@ export class GameScene extends Phaser.Scene {
 
   /** Setzt Karte und Gelände auf den Zeitpunkt `time` (Sekunden seit Levelbeginn). */
   private rewindTo(time: number): void {
-    const {events} = LEVELS[this.levelIndex]
+    const {events} = this.levels[this.levelIndex]
     this.levelElapsed = time
     this.terrain.scroll = time * SCROLL_SPEED
     this.terrain.render()
     this.updateCheckpoints()
 
-    const {birds} = LEVELS[this.levelIndex]
+    const {birds} = this.levels[this.levelIndex]
     const nextBird = birds.findIndex((t) => t > time)
     this.birdPointer = nextBird === -1 ? birds.length : nextBird
 
@@ -449,23 +632,38 @@ export class GameScene extends Phaser.Scene {
     this.clearBirds()
     this.birdPointer = 0
 
-    this.levelIndex = (this.levelIndex + 1) % LEVELS.length
+    this.levelIndex = (this.levelIndex + 1) % this.levels.length
     this.levelElapsed = 0
     this.eventPointer = 0
     this.reachedCheckpoints = 0
 
-    this.terrain.load(this.levelIndex)
+    this.terrain.load(this.levels[this.levelIndex])
     this.createCheckpoints()
-    this.cameras.main.setBackgroundColor(LEVELS[this.levelIndex].background)
+    this.player.reset(PLAYER_X)
+    this.applyLevelLook()
+    this.drawProgress()
+    this.cameras.main.setBackgroundColor(this.levels[this.levelIndex].background)
     this.announceLevel('level')
   }
 
   update(_time: number, deltaMs: number): void {
-    if (this.paused) return
+    if (this.paused || this.transitioning) return
 
     const dt = deltaMs / 1000
     this.player.update(dt)
     this.drawStamina()
+
+    if (this.dropWait !== null) {
+      // Die Welt steht, bis Gauß gelandet ist und kurz Zeit zum Schauen hatte.
+      if (this.player.isGrounded) this.dropWait -= dt
+      if (this.dropWait <= 0) this.dropWait = null
+      return
+    }
+
+    if (this.isLavaLevel && this.player.feetY >= GROUND_TOP_Y - 1) {
+      this.fallIntoLava()
+      return
+    }
 
     if (this.worldSpeed < SCROLL_SPEED) {
       this.worldSpeed = Math.min(SCROLL_SPEED, this.worldSpeed + SPEED_ACCEL * dt)
@@ -492,12 +690,12 @@ export class GameScene extends Phaser.Scene {
     this.background.tilePositionX += speed * dt * BACKGROUND_PARALLAX
 
     this.plantTimer -= dt
-    if (this.plantTimer <= 0) {
+    if (this.plantTimer <= 0 && !this.isLavaLevel) {
       this.spawnPlant()
       this.plantTimer = Phaser.Math.FloatBetween(PLANT_GAP_MIN, PLANT_GAP_MAX)
     }
 
-    const level = LEVELS[this.levelIndex]
+    const level = this.levels[this.levelIndex]
     // Die Levelzeit folgt der tatsächlich zurückgelegten Strecke (schneller beim Hecht, langsamer nach
     // einem Rückstoß), damit Hindernisse, Vögel und Gelände zueinander passend bleiben.
     this.levelElapsed += (dt * speed) / SCROLL_SPEED
@@ -534,8 +732,11 @@ export class GameScene extends Phaser.Scene {
       return true
     })
 
-    if (this.levelElapsed >= LEVEL_DURATION) {
-      this.advanceLevel()
+    this.updateScenery()
+    this.drawProgress()
+
+    if (this.levelElapsed >= this.levels[this.levelIndex].duration) {
+      this.finishLevel()
     }
   }
 }

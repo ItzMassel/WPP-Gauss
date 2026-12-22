@@ -20,8 +20,9 @@ import {
   type ObstacleKind,
   type Timing,
 } from './physics'
+import {generatePlatforms, type Platform} from './platforms'
 
-export const LEVEL_DURATION = 180 // Sekunden = genau 3 Minuten pro Level (4 * 260px/s * 180s Weltstrecke)
+export const LEVEL_DURATION = 60 // Sekunden = genau 1 Minute pro Level (260px/s * 60s Weltstrecke)
 const SAFETY_END_MARGIN = 6 // letzte Sekunden jedes Levels bleiben hindernisfrei ("Auslauf" vor dem Checkpoint)
 const START_DELAY = 3 // ruhige Anlaufzeit zu Levelbeginn
 // Ein Lowbeam ist nur per Hecht passierbar, und der Hecht braucht HECHT_COOLDOWN Sekunden Ausdauer-
@@ -43,6 +44,8 @@ export interface LevelEvent {
 
 export interface LevelDef {
   index: number
+  /** Länge in Sekunden. */
+  duration: number
   name: string
   difficulty: 'Leicht' | 'Mittel' | 'Schwer' | 'Sehr schwer'
   background: number
@@ -51,12 +54,17 @@ export interface LevelDef {
   checkpoints: number[]
   /** Zeitpunkte, zu denen ein Vogel Gauß erreicht (aufsteigend). */
   birds: number[]
+  /** Nur im Zimmer-Level: Standflächen über der Lava. Ohne Eintrag hat das Level normalen Boden. */
+  platforms?: Platform[]
 }
 
 /** Wunschzeitpunkte der Zwischen-Checkpoints in Sekunden — hier verschieben, ergänzen oder entfernen. */
-const CHECKPOINT_TARGETS = [45, 90, 135]
+const CHECKPOINT_TARGETS = [20, 40]
+/** Die Schnell-Version hat nur ein Drittel der Länge und einen Checkpoint in der Mitte. */
+export const QUICK_DURATION = LEVEL_DURATION / 3
+const QUICK_CHECKPOINT_TARGETS = [QUICK_DURATION / 2]
 /** So weit darf ein Checkpoint von seinem Wunschzeitpunkt abweichen, um eine ruhige Stelle zu finden. */
-const CHECKPOINT_SEARCH_RANGE = 12
+const CHECKPOINT_SEARCH_RANGE = 6
 /** Abstand zum Abschluss der vorherigen Aktion, damit Gauß an der Flagge sicher wieder läuft. */
 const CHECKPOINT_MARGIN = 0.1
 
@@ -193,7 +201,18 @@ function placeBirds(events: LevelEvent[], checkpoints: number[]): number[] {
   return birds
 }
 
-function generateLevel(index: number): LevelDef {
+/** Welches Level das Zimmer mit Lava-Boden ist (1 = Level 2). */
+const LAVA_LEVEL = 1
+
+/** Zimmer-Level: statt Hindernissen Plattformen; die einzigen Ereignisse sind die Portale. */
+function generateLavaLevel(index: number, duration: number): LevelDef {
+  const {platforms, checkpoints, portals} = generatePlatforms(duration, mulberry32(TUNING[index].seed))
+  const width = widthFor('portal')
+  const events: LevelEvent[] = portals.map((t0) => ({kind: 'portal', t0, width, timing: timingForKind('portal', width), slack: 0}))
+  return {index, duration, ...META[index], events, checkpoints, birds: [], platforms}
+}
+
+function generateLevel(index: number, duration: number): LevelDef {
   const tuning = TUNING[index]
   const meta = META[index]
   const rng = mulberry32(tuning.seed)
@@ -203,7 +222,7 @@ function generateLevel(index: number): LevelDef {
   let prev: LevelEvent | null = null
   let lastLowbeamT0: number | null = null
 
-  while (candidateT0 < LEVEL_DURATION - SAFETY_END_MARGIN) {
+  while (candidateT0 < duration - SAFETY_END_MARGIN) {
     let kind = pickKind(rng, tuning.weights)
     let width = widthFor(kind)
     let timing = timingForKind(kind, width)
@@ -219,7 +238,7 @@ function generateLevel(index: number): LevelDef {
       t0 = candidateT0
       if (prev) t0 = Math.max(t0, minNextT0(prev, timing, width))
     }
-    if (t0 >= LEVEL_DURATION - SAFETY_END_MARGIN) break
+    if (t0 >= duration - SAFETY_END_MARGIN) break
 
     const requiredMin = prev ? minNextT0(prev, timing, width) : t0
     const slack = t0 - requiredMin
@@ -233,9 +252,14 @@ function generateLevel(index: number): LevelDef {
     candidateT0 = t0 + Math.max(gap, 0.6)
   }
 
-  const checkpoints = CHECKPOINT_TARGETS.map((target) => placeCheckpoint(events, target))
+  const targets = duration < LEVEL_DURATION ? QUICK_CHECKPOINT_TARGETS : CHECKPOINT_TARGETS
+  const checkpoints = targets.map((target) => placeCheckpoint(events, target))
   const birds = BIRD_LEVELS.includes(index) ? placeBirds(events, checkpoints) : []
-  return {index, name: meta.name, difficulty: meta.difficulty, background: meta.background, events, checkpoints, birds}
+  return {index, duration, name: meta.name, difficulty: meta.difficulty, background: meta.background, events, checkpoints, birds}
 }
 
-export const LEVELS: LevelDef[] = TUNING.map((_, i) => generateLevel(i))
+const buildLevels = (duration: number): LevelDef[] =>
+  TUNING.map((_, i) => (i === LAVA_LEVEL ? generateLavaLevel(i, duration) : generateLevel(i, duration)))
+
+export const LEVELS: LevelDef[] = buildLevels(LEVEL_DURATION)
+export const QUICK_LEVELS: LevelDef[] = buildLevels(QUICK_DURATION)
